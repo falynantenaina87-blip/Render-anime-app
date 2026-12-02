@@ -6,16 +6,23 @@ const DEFAULT_STATE_KEY = 'streamapp_memory_v1';
 const WATCH_PROGRESS_KEY_PREFIX = 'watch_progress:';
 
 export const SUPABASE_SQL_SETUP = `-- Script SQL à copier-coller dans l'onglet SQL Editor de votre projet Supabase :
-CREATE TABLE IF NOT EXISTS streamapp_state (
+CREATE TABLE IF NOT EXISTS public.streamapp_state (
   key TEXT PRIMARY KEY,
   payload JSONB NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Accorder les droits nécessaires aux clés API Supabase (anon, authenticated, service_role)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON TABLE public.streamapp_state TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+
 -- Autoriser la lecture et l'écriture pour le client de l'application
-ALTER TABLE streamapp_state ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Accès global streamapp" ON streamapp_state;
-CREATE POLICY "Accès global streamapp" ON streamapp_state FOR ALL USING (true) WITH CHECK (true);
+ALTER TABLE public.streamapp_state ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Accès global streamapp" ON public.streamapp_state;
+CREATE POLICY "Accès global streamapp" ON public.streamapp_state
+  FOR ALL TO anon, authenticated, service_role
+  USING (true) WITH CHECK (true);
 `;
 
 interface SupabaseCredentials {
@@ -162,6 +169,19 @@ class SupabaseService {
             connected: true,
             tableReady: false,
             message: 'Connexion à Supabase réussie, mais la table "streamapp_state" doit être créée.',
+            sqlHelp: SUPABASE_SQL_SETUP,
+          };
+        }
+
+        if (error.code === '42501' || /permission denied/i.test(error.message || '')) {
+          this.isConnected = true;
+          this.lastError = 'Permissions SQL manquantes sur "streamapp_state" (exécutez les commandes GRANT/RLS).';
+          return {
+            ok: false,
+            connected: true,
+            tableReady: false,
+            message:
+              'Connexion à Supabase réussie, mais les permissions SQL sur "streamapp_state" manquent. Exécutez le script SQL ci-dessous dans SQL Editor.',
             sqlHelp: SUPABASE_SQL_SETUP,
           };
         }

@@ -280,3 +280,29 @@ test('Source3Parser Coflix resolve & play API helpers extract resolve params, pl
   assert.ok(playUrls.includes('https://cdn.example.test/videos/jjk-1x36.mp4'));
   assert.ok(playUrls.includes('https://vidmoly.to/embed-jjk36.html'));
 });
+
+test('Source3Parser.parseEpisodes handles nested divs in cf-episode-item and excludes sidebar episodes from other anime', () => {
+  const html = `
+    <div class="episodes-grid">
+      <a href="/episode/death-note-1x1/">
+        <div class="cf-episode-item"><div class="cf-badge">1x1</div><span>Épisode 1</span></div>
+      </a>
+      <a href="/episode/death-note-1x37/">
+        <div class="cf-episode-item"><div class="cf-badge">1x37</div><span>Épisode 37</span></div>
+      </a>
+    </div>
+    <div class="recommendations">
+      <a href="/episode/other-anime-1x38/">1x38 · Épisode 38</a>
+      <a href="/episode/other-anime-1x44/">1x44 · Épisode 44</a>
+    </div>
+    <aside class="sidebar">
+      <a href="/episode/bleach-1x99/">1x99 · Épisode 99</a>
+    </aside>
+  `;
+  const eps = Source3Parser.parseEpisodes(html, 'https://source3.test/anime/death-note/');
+  assert.deepEqual(
+    eps.map((e) => e.number),
+    [1, 37]
+  );
+});
+

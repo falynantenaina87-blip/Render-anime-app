@@ -48,6 +48,7 @@ import {
   slugifyAnimeTitle,
 } from './source1Parser';
 import { Source2Parser } from './source2Parser';
+import { SUPABASE_SQL_SETUP } from '../../server/supabaseClient';
 import {
   probeVideoMetadata,
   resolveFfprobeBinary,
@@ -1107,6 +1108,89 @@ test('compactSearchKey, spacing/punctuation variants, Romaji relaxation, and nat
   assert.equal(jpMatch?.slug, 'kusuriya');
 });
 
+test('parseMadaraEpisodesHtml handles nested divs inside wp-manga-chapter and excludes sidebar recommendations', () => {
+  const html = `
+    <aside class="widget_recent">
+      <a href="/anime/solo-leveling/episode-38/">Solo Leveling Episode 38</a>
+      <a href="/anime/one-piece/episode-1100/">One Piece Episode 1100</a>
+    </aside>
+    <div class="listing-chapters_wrap">
+      <div class="wrap-header"><span>Épisodes</span></div>
+      <ul class="main version-chap">
+        <li class="wp-manga-chapter">
+          <div class="chapter-thumbnail"><img src="/thumb1.jpg" /></div>
+          <a href="https://s1.example/anime/death-note-vf/episode-01/">Épisode 01</a>
+        </li>
+        <li class="wp-manga-chapter">
+          <div class="chapter-thumbnail"><img src="/thumb2.jpg" /></div>
+          <a href="https://s1.example/anime/death-note-vf/episode-02/">Épisode 02</a>
+        </li>
+        <li class="wp-manga-chapter">
+          <div class="chapter-thumbnail"><img src="/thumb3.jpg" /></div>
+          <a href="https://s1.example/anime/death-note-vf/episode-03/">Épisode 03</a>
+        </li>
+      </ul>
+    </div>
+  `;
+  const eps = parseMadaraEpisodesHtml(html, 'https://s1.example/anime/death-note-vf/');
+  assert.deepEqual(
+    eps.map((e) => e.number),
+    [1, 2, 3]
+  );
 
+  // Fallback generic links also filter out unrelated anime slugs when series URL is known
+  const fallbackHtml = `
+    <main>
+      <a href="https://s1.example/anime/death-note-vf/episode-07/">Death Note Ep 7</a>
+      <a href="https://s1.example/anime/death-note-vf/episode-08/">Death Note Ep 8</a>
+      <a href="https://s1.example/anime/other-show/episode-44/">Other Show Ep 44</a>
+    </main>
+  `;
+  const fallbackEps = parseMadaraEpisodesHtml(fallbackHtml, 'https://s1.example/anime/death-note-vf/');
+  assert.deepEqual(
+    fallbackEps.map((e) => e.number),
+    [7, 8]
+  );
+});
 
+test('Source2Parser.parseEpisodes ignores unrelated selects and preserves exact episode indices across multiple var eps arrays', () => {
+  const htmlWithSortSelect = `
+    <select id="selectSaisons">
+      <option value="2024">Année 2024</option>
+      <option value="7">Saison 7</option>
+    </select>
+    <select id="selectLecteurs">
+      <option value="Lecteur 1">Lecteur 1</option>
+    </select>
+    <script>
+      var eps1 = ['', 'https://voe.sx/e/only-ep2', '', 'https://sendvid.com/embed/ep4'];
+      var eps2 = ['https://sibnet.ru/shell.php?videoid=1', 'https://sibnet.ru/shell.php?videoid=2', 'https://sibnet.ru/shell.php?videoid=3', 'https://sibnet.ru/shell.php?videoid=4'];
+    </script>
+  `;
+  const eps = Source2Parser.parseEpisodes(
+    htmlWithSortSelect,
+    'https://source2.example/catalogue/death-note/saison1/vf/'
+  );
+  assert.deepEqual(
+    eps.map((e) => e.number),
+    [1, 2, 3, 4]
+  );
+  // Ep 2 should pick non-VOE URL from eps2 over VOE URL from eps1
+  assert.equal(eps[1].url, 'https://sibnet.ru/shell.php?videoid=2');
+});
 
+test('detectAntiBotChallenge catches HTTP 403/429 WAF blocks and Turnstile challenges', () => {
+  assert.equal(detectAntiBotChallenge(403, '<html><body><h1>403 Forbidden</h1></body></html>'), true);
+  assert.equal(detectAntiBotChallenge(429, 'Too many requests'), true);
+  assert.equal(detectAntiBotChallenge(200, '<div class="cf-turnstile"></div>'), true);
+  assert.equal(detectAntiBotChallenge(404, 'Page not found'), false);
+});
+
+test('SUPABASE_SQL_SETUP grants schema, table, and RLS permissions to anon, authenticated, and service_role', () => {
+  assert.match(SUPABASE_SQL_SETUP, /GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;/);
+  assert.match(
+    SUPABASE_SQL_SETUP,
+    /GRANT ALL PRIVILEGES ON TABLE public\.streamapp_state TO anon, authenticated, service_role;/
+  );
+  assert.match(SUPABASE_SQL_SETUP, /FOR ALL TO anon, authenticated, service_role/);
+});

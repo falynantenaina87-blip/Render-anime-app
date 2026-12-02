@@ -3,7 +3,21 @@
   "playersByEpisode": {},
   "playersBySeries": {},
   "downloadPlayersBySeries": {},
-  "availability": {},
+  "watchOnlyHostsByEpisode": {},
+  "availability": {
+    "sousou-no-frieren": {
+      "animeId": "sousou-no-frieren",
+      "title": "Frieren: Beyond Journey’s End",
+      "available": false,
+      "vfEpisodesCount": 0,
+      "vostfrEpisodesCount": 0,
+      "sourcesFingerprint": "2ccf38d15baf",
+      "checkedBy": "user",
+      "scanComplete": false,
+      "reason": "Cet animé n'est pas disponible dans StreamApp pour le moment.",
+      "checkedAt": "2026-12-02T09:19:50.045Z"
+    }
+  },
   "worker": {
     "totalTasksCompleted": 0,
     "recentLogs": []

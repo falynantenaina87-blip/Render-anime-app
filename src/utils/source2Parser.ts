@@ -43,44 +43,63 @@ export class Source2Parser {
     const selectMatch = html.match(
       /<select[^>]*id=["']selectEpisodes["'][^>]*>([\s\S]*?)<\/select>/i
     );
-    const cleanedFallback = html.replace(
-      /<select[^>]*id=["']selectLecteurs["'][^>]*>[\s\S]*?<\/select>/gi,
-      ''
-    );
-    const targetBlock = selectMatch ? selectMatch[1] : cleanedFallback;
+    let targetBlock = selectMatch ? selectMatch[1] : '';
 
-    const optionRegex = /<option([^>]*)>([\s\S]*?)<\/option>/gi;
-    let match: RegExpExecArray | null;
-    let num = 1;
-
-    while ((match = optionRegex.exec(targetBlock)) !== null) {
-      const attrs = match[1];
-      const val = attrs.match(/\bvalue=["']([^"']*)["']/i)?.[1] || '';
-      const label = match[2].replace(/<[^>]+>/g, '').trim();
-      const lowerLabel = label.toLowerCase();
-      if (!val && (!label || lowerLabel.includes('choisir') || lowerLabel.includes('épisode'))) {
-        if (lowerLabel.startsWith('choisir') || lowerLabel.startsWith('sélection')) continue;
+    if (!targetBlock) {
+      const cleanedHtml = html.replace(
+        /<select[^>]*id=["']selectLecteurs["'][^>]*>[\s\S]*?<\/select>/gi,
+        ''
+      );
+      const candidateSelects = Array.from(
+        cleanedHtml.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)
+      );
+      for (const s of candidateSelects) {
+        const attrs = s[1] || '';
+        const inner = s[2] || '';
+        const isEpisodeSelect =
+          /\b(?:episode|episodes|selectepisodes)\b/i.test(attrs) ||
+          /<option[^>]*(?:[?&]l=|[?&]ep=|episode|épisode)/i.test(inner);
+        if (isEpisodeSelect) {
+          targetBlock = inner;
+          break;
+        }
       }
+    }
 
-      const extractedNum = extractEpisodeNumberFromTextAndUrl(label, val);
-      const episodeNumber =
-        extractedNum !== null && Number.isFinite(extractedNum) && extractedNum > 0
-          ? extractedNum
-          : num;
-      num = Math.max(num + 1, episodeNumber + 1);
+    if (targetBlock) {
+      const optionRegex = /<option([^>]*)>([\s\S]*?)<\/option>/gi;
+      let match: RegExpExecArray | null;
+      let num = 1;
 
-      const linkIdMatch = val.match(/[?&]l=([^&#]+)/i) || val.match(/(\d+)/);
-      const linkId = linkIdMatch ? linkIdMatch[1] : val || String(episodeNumber);
-      const resolvedUrl = val ? normalizeCandidateUrl(val, baseUrl) || undefined : undefined;
+      while ((match = optionRegex.exec(targetBlock)) !== null) {
+        const attrs = match[1];
+        const val = attrs.match(/\bvalue=["']([^"']*)["']/i)?.[1] || '';
+        const label = match[2].replace(/<[^>]+>/g, '').trim();
+        const lowerLabel = label.toLowerCase();
+        if (!val && (!label || lowerLabel.includes('choisir') || lowerLabel.includes('épisode'))) {
+          if (lowerLabel.startsWith('choisir') || lowerLabel.startsWith('sélection')) continue;
+        }
 
-      if (!seenNumbers.has(episodeNumber)) {
-        seenNumbers.add(episodeNumber);
-        episodes.push({
-          number: episodeNumber,
-          label: label || `Épisode ${episodeNumber}`,
-          linkId,
-          url: resolvedUrl,
-        });
+        const extractedNum = extractEpisodeNumberFromTextAndUrl(label, val);
+        const episodeNumber =
+          extractedNum !== null && Number.isFinite(extractedNum) && extractedNum > 0
+            ? extractedNum
+            : num;
+        num = Math.max(num + 1, episodeNumber + 1);
+
+        const linkIdMatch = val.match(/[?&]l=([^&#]+)/i) || val.match(/(\d+)/);
+        const linkId = linkIdMatch ? linkIdMatch[1] : val || String(episodeNumber);
+        const resolvedUrl = val ? normalizeCandidateUrl(val, baseUrl) || undefined : undefined;
+
+        if (!seenNumbers.has(episodeNumber)) {
+          seenNumbers.add(episodeNumber);
+          episodes.push({
+            number: episodeNumber,
+            label: label || `Épisode ${episodeNumber}`,
+            linkId,
+            url: resolvedUrl,
+          });
+        }
       }
     }
 
@@ -88,23 +107,36 @@ export class Source2Parser {
       return episodes.sort((a, b) => a.number - b.number);
     }
 
-    // Fallback: Anime-Sama `episodes.js` format (`var eps1 = ['https://...', ...]`)
-    const epsVarMatch = html.match(/\bvar\s+eps\d+\s*=\s*\[([\s\S]*?)\]/i);
-    if (epsVarMatch?.[1]) {
-      const urlRegex = /["'](https?:\/\/[^"']+)["']/gi;
-      let idx = 1;
-      while ((match = urlRegex.exec(epsVarMatch[1])) !== null) {
-        const candidateUrl = normalizeCandidateUrl(match[1], baseUrl);
-        if (candidateUrl) {
-          episodes.push({
-            number: idx,
-            label: `Épisode ${idx}`,
-            linkId: String(idx),
-            url: candidateUrl,
-          });
-          idx++;
+    // Fallback: Anime-Sama `episodes.js` format (`var eps1 = [...]`, `var eps2 = [...]`, etc.)
+    // Preserve exact 1-based slot index across ALL player arrays so sparse eps1 never shifts or drops episodes.
+    const slotBestUrl = new Map<number, { url: string; preferred: boolean }>();
+    const epsArrayRegex = /\bvar\s+eps\d+\s*=\s*\[([\s\S]*?)\]/gi;
+    let epsArrMatch: RegExpExecArray | null;
+
+    while ((epsArrMatch = epsArrayRegex.exec(html)) !== null) {
+      const body = epsArrMatch[1];
+      const rawItems = Array.from(body.matchAll(/["']([^"']*)["']/g)).map((x) => x[1].trim());
+      for (let i = 0; i < rawItems.length; i++) {
+        const raw = rawItems[i];
+        if (!raw) continue;
+        const candidateUrl = normalizeCandidateUrl(raw, baseUrl);
+        if (!candidateUrl) continue;
+        const epNum = i + 1;
+        const isPreferred = !isIgnoredVideoHost(candidateUrl);
+        const existing = slotBestUrl.get(epNum);
+        if (!existing || (!existing.preferred && isPreferred)) {
+          slotBestUrl.set(epNum, { url: candidateUrl, preferred: isPreferred });
         }
       }
+    }
+
+    for (const [epNum, info] of Array.from(slotBestUrl.entries()).sort((a, b) => a[0] - b[0])) {
+      episodes.push({
+        number: epNum,
+        label: `Épisode ${epNum}`,
+        linkId: String(epNum),
+        url: info.url,
+      });
     }
 
     return episodes;

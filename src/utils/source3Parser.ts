@@ -1,6 +1,7 @@
 import type { LanguageMode } from '../types/stream.ts';
 import {
   decodeHtmlEntities,
+  extractBalancedBlocksByOpenRegex,
   extractDirectMediaUrlsFromHtml,
   extractEpisodeNumberFromTextAndUrl,
   extractKnownEmbedUrlsFromHtml,
@@ -9,6 +10,7 @@ import {
   normalizeCandidateUrl,
   normalizeSearchText,
   slugifyAnimeTitle,
+  stripNonContentHtmlSections,
   type RawMadaraEntry,
 } from './source1Parser.ts';
 
@@ -395,14 +397,45 @@ export class Source3Parser {
       }
     };
 
-    // 1. Structure Coflix spécifique: `div.cf-episode-item` (souvent entouré d'un <a> ou contenant un <a>/data-href/data-url)
-    const cfItemRegex =
-      /(?:<a\s+[^>]*href=["']([^"']+)["'][^>]*>\s*)?<div[^>]*class=["'][^"']*\bcf-episode-item\b[^"']*["']([^>]*)>([\s\S]*?)<\/div>(?:\s*<\/a>)?/gi;
-    let cfMatch: RegExpExecArray | null;
-    while ((cfMatch = cfItemRegex.exec(html)) !== null) {
-      const outerHref = cfMatch[1] || '';
-      const attrs = cfMatch[2] || '';
-      const inner = cfMatch[3] || '';
+    const mainHtml = stripNonContentHtmlSections(html);
+    const baseAnimeSlug = (() => {
+      const m = (baseUrl || '').match(/\/animes?\/([^/?#]+)/i);
+      if (!m?.[1]) return '';
+      return m[1]
+        .toLowerCase()
+        .replace(/-(?:vf|vostfr)$/i, '')
+        .replace(/[^a-z0-9]/g, '');
+    })();
+    const extractEpisodeLinkAnimeSlug = (href: string): string => {
+      const m = href.match(/\/episode\/([^/?#]+?)(?:-\d{1,2}x\d{1,4}|-saison-\d+|-ep(?:isode)?-\d+)(?:[/?#-]|$)/i);
+      if (!m?.[1]) return '';
+      return m[1]
+        .toLowerCase()
+        .replace(/-(?:vf|vostfr)$/i, '')
+        .replace(/[^a-z0-9]/g, '');
+    };
+
+    // 1. Structure Coflix spécifique: `div.cf-episode-item` (gestion balises <div> imbriquées + <a> parent)
+    const cfBlocks = extractBalancedBlocksByOpenRegex(
+      mainHtml,
+      /<div\b([^>]*class=["'][^"']*\bcf-episode-item\b[^"']*["'][^>]*)>/gi
+    );
+    const anchorBeforeIdxMap = new Map<number, string>();
+    const wrappedCfRegex =
+      /<a\s+[^>]*href=["']([^"']+)["'][^>]*>\s*<div\b[^>]*class=["'][^"']*\bcf-episode-item\b[^"']*["']/gi;
+    let wm: RegExpExecArray | null;
+    while ((wm = wrappedCfRegex.exec(mainHtml)) !== null) {
+      const divPos = wm.index + wm[0].lastIndexOf('<div');
+      anchorBeforeIdxMap.set(divPos, wm[1]);
+    }
+    const cfOpenRegex = /<div\b([^>]*class=["'][^"']*\bcf-episode-item\b[^"']*["'][^>]*)>/gi;
+    let cfIdx = 0;
+    let om: RegExpExecArray | null;
+    while ((om = cfOpenRegex.exec(mainHtml)) !== null && cfIdx < cfBlocks.length) {
+      const block = cfBlocks[cfIdx++];
+      const outerHref = anchorBeforeIdxMap.get(om.index) || '';
+      const attrs = block.attrs;
+      const inner = block.inner;
       const innerHref =
         inner.match(/<a\s+[^>]*href=["']([^"']+)["']/i)?.[1] ||
         attrs.match(/\bdata-(?:url|href|link)=["']([^"']+)["']/i)?.[1] ||
@@ -422,24 +455,73 @@ export class Source3Parser {
       }
     }
 
-    // 2. Liens `/episode/<slug>-1x36/` ou `/episode/...` présents dans le HTML
+    // 2. Liens `/episode/<slug>-1x36/` dans la zone principale, filtrés pour ne pas absorber la sidebar d'autres animés
     const coflixEpLinkRegex =
       /<a\s+[^>]*href=["']([^"']*\/episode\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const rawEpLinks: Array<{
+      rawHref: string;
+      rawText: string;
+      seasonNumber?: number;
+      episodeNumber?: number;
+      fullUrl: string;
+      epSeriesSlug: string;
+    }> = [];
     let epLinkMatch: RegExpExecArray | null;
-    while ((epLinkMatch = coflixEpLinkRegex.exec(html)) !== null) {
+    while ((epLinkMatch = coflixEpLinkRegex.exec(mainHtml)) !== null) {
       const rawHref = epLinkMatch[1];
       const rawText = stripTags(epLinkMatch[2]);
       const { seasonNumber, episodeNumber } = extractSeasonAndEpisodeFromCoflix(rawText, rawHref);
       const fullUrl = normalizeCandidateUrl(rawHref, baseUrl);
       if (episodeNumber && fullUrl && isSafePublicHttpUrl(fullUrl)) {
-        addEp({
-          number: episodeNumber,
-          seasonNumber: seasonNumber || 1,
-          label: rawText || `Épisode ${episodeNumber}`,
-          url: fullUrl,
-          linkId: `${seasonNumber || 1}x${episodeNumber}`,
+        rawEpLinks.push({
+          rawHref,
+          rawText,
+          seasonNumber,
+          episodeNumber,
+          fullUrl,
+          epSeriesSlug: extractEpisodeLinkAnimeSlug(rawHref),
         });
       }
+    }
+
+    const cfAnchorSlugs = new Set(
+      episodes.map((e) => extractEpisodeLinkAnimeSlug(e.url)).filter(Boolean)
+    );
+    const allowedSeriesSlugs = new Set<string>();
+    if (baseAnimeSlug && rawEpLinks.some((r) => r.epSeriesSlug && r.epSeriesSlug.includes(baseAnimeSlug))) {
+      allowedSeriesSlugs.add(baseAnimeSlug);
+    } else if (cfAnchorSlugs.size > 0) {
+      for (const s of cfAnchorSlugs) allowedSeriesSlugs.add(s);
+    } else {
+      const slugCounts = new Map<string, number>();
+      for (const r of rawEpLinks) {
+        if (r.epSeriesSlug) {
+          slugCounts.set(r.epSeriesSlug, (slugCounts.get(r.epSeriesSlug) || 0) + 1);
+        }
+      }
+      if (slugCounts.size > 1) {
+        const sortedSlugs = Array.from(slugCounts.entries()).sort((a, b) => b[1] - a[1]);
+        allowedSeriesSlugs.add(sortedSlugs[0][0]);
+      }
+    }
+
+    for (const item of rawEpLinks) {
+      if (
+        allowedSeriesSlugs.size > 0 &&
+        item.epSeriesSlug &&
+        !Array.from(allowedSeriesSlugs).some(
+          (allowed) => item.epSeriesSlug.includes(allowed) || allowed.includes(item.epSeriesSlug)
+        )
+      ) {
+        continue;
+      }
+      addEp({
+        number: item.episodeNumber!,
+        seasonNumber: item.seasonNumber || 1,
+        label: item.rawText || `Épisode ${item.episodeNumber}`,
+        url: item.fullUrl,
+        linkId: `${item.seasonNumber || 1}x${item.episodeNumber}`,
+      });
     }
 
     if (episodes.length > 0) {
@@ -480,15 +562,19 @@ export class Source3Parser {
       }
     }
 
-    // 4. Liens réguliers <a href="...">Épisode X</a>
+    // 4. Liens réguliers <a href="...">Épisode X</a> dans le contenu principal
     const linkRegex =
       /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?Épisode\s*\d+[\s\S]*?|[\s\S]*?EP\s*\d+[\s\S]*?)<\/a>/gi;
     let linkMatch: RegExpExecArray | null;
-    while ((linkMatch = linkRegex.exec(html)) !== null) {
+    while ((linkMatch = linkRegex.exec(mainHtml)) !== null) {
       const rawHref = linkMatch[1];
       const rawText = stripTags(linkMatch[2]);
       const { seasonNumber, episodeNumber } = extractSeasonAndEpisodeFromCoflix(rawText, rawHref);
       if (episodeNumber && episodeNumber > 0) {
+        const epSlug = extractEpisodeLinkAnimeSlug(rawHref);
+        if (baseAnimeSlug && epSlug && !epSlug.includes(baseAnimeSlug) && !baseAnimeSlug.includes(epSlug)) {
+          continue;
+        }
         const fullUrl = normalizeCandidateUrl(rawHref, baseUrl);
         if (fullUrl && isSafePublicHttpUrl(fullUrl)) {
           addEp({

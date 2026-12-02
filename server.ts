@@ -213,10 +213,14 @@ function getEffectivePrimaryUrlForEngine(engine: 'source1' | 'source2' | 'source
 function getDynamicSourcesFingerprint(): string {
   const cfg = getEffectiveSourceConfigWithEnv();
   const slots = getActiveSourceSlots();
-  const sig = `v2|${cfg.balanceMode}|${cfg.priorityOrder.join(',')}|${slots
+  const sig = `v3|${cfg.balanceMode}|${cfg.priorityOrder.join(',')}|${slots
     .map((s) => `${s.slotKey}:${s.effectiveEngine}:${s.baseUrl}:${s.cookie ? '1' : '0'}`)
     .join(';')}`;
   return crypto.createHash('sha1').update(sig).digest('hex').slice(0, 12);
+}
+
+function isNonMissHttpStatus(status: number): boolean {
+  return status > 0 && status !== 404 && status !== 410;
 }
 
 function findMatchingSourceHeadersForUrl(targetUrl: string): {
@@ -1418,7 +1422,7 @@ async function fetchLiveSource1Search(
           antiBotBlocked = true;
           return;
         }
-        if (!res.ok && (res.status >= 500 || res.status === 429)) {
+        if (!res.ok && isNonMissHttpStatus(res.status)) {
           transientError = true;
         }
         if (res.ok) {
@@ -1453,7 +1457,7 @@ async function fetchLiveSource1Search(
         antiBotBlocked = true;
       } else if (mangaRes.ok) {
         pushUnique(parseMadaraSearchHtml(mangaText, s1Base));
-      } else if (mangaRes.status >= 500 || mangaRes.status === 429) {
+      } else if (isNonMissHttpStatus(mangaRes.status)) {
         transientError = true;
       }
     } catch {
@@ -1480,7 +1484,7 @@ async function fetchLiveSource1Search(
         }
         if (htmlRes.ok) {
           pushUnique(parseMadaraSearchHtml(html, s1Base));
-        } else if (htmlRes.status >= 500 || htmlRes.status === 429) {
+        } else if (isNonMissHttpStatus(htmlRes.status)) {
           transientError = true;
         }
       } catch {
@@ -1496,8 +1500,11 @@ async function fetchLiveSource1Search(
       const restUrl = `${s1Base}/wp-json/wp/v2/search?search=${encodeURIComponent(trimmed)}&per_page=15`;
       const restRes = await fetchWithTimeout(restUrl, { headers: { Referer: `${s1Base}/` } }, 5000);
       lastStatus = restRes.status || lastStatus;
-      if (restRes.ok) {
-        const restJson = (await restRes.json()) as Array<{ title?: string; url?: string }>;
+      const restText = await restRes.text();
+      if (detectAntiBotChallenge(restRes.status, restText)) {
+        antiBotBlocked = true;
+      } else if (restRes.ok) {
+        const restJson = JSON.parse(restText) as Array<{ title?: string; url?: string }>;
         if (Array.isArray(restJson)) {
           const restEntries: RawMadaraEntry[] = [];
           for (const row of restJson) {
@@ -1514,6 +1521,8 @@ async function fetchLiveSource1Search(
           }
           pushUnique(restEntries);
         }
+      } else if (isNonMissHttpStatus(restRes.status)) {
+        transientError = true;
       }
     } catch {
       // Optional REST endpoint; do not overwrite transientError unless already set
@@ -1535,10 +1544,11 @@ const coflixNonceByBaseCache = new Map<string, { nonce?: string; expiresAt: numb
 async function getSource3MdthemeNonce(s3Base: string, botSeed = 0): Promise<{
   nonce?: string;
   antiBotBlocked: boolean;
+  transientError?: boolean;
 }> {
   const cached = coflixNonceByBaseCache.get(s3Base);
   if (cached && Date.now() < cached.expiresAt) {
-    return { nonce: cached.nonce, antiBotBlocked: false };
+    return { nonce: cached.nonce, antiBotBlocked: false, transientError: false };
   }
   try {
     const res = await fetchWithTimeout(
@@ -1549,13 +1559,16 @@ async function getSource3MdthemeNonce(s3Base: string, botSeed = 0): Promise<{
     const html = await res.text();
     if (detectAntiBotChallenge(res.status, html)) {
       markSourceAntiBot('source3', res.status);
-      return { antiBotBlocked: true };
+      return { antiBotBlocked: true, transientError: false };
     }
-    const nonce = res.ok ? Source3Parser.extractMdthemeNonce(html) : undefined;
+    if (!res.ok) {
+      return { antiBotBlocked: false, transientError: isNonMissHttpStatus(res.status) };
+    }
+    const nonce = Source3Parser.extractMdthemeNonce(html);
     coflixNonceByBaseCache.set(s3Base, { nonce, expiresAt: Date.now() + 20 * 60 * 1000 });
-    return { nonce, antiBotBlocked: false };
+    return { nonce, antiBotBlocked: false, transientError: false };
   } catch {
-    return { antiBotBlocked: false };
+    return { antiBotBlocked: false, transientError: true };
   }
 }
 
@@ -1586,6 +1599,7 @@ async function fetchLiveSource3Search(
   if (nonceRes.antiBotBlocked) {
     return { entries: [], antiBotBlocked: true, transientError: false };
   }
+  if (nonceRes.transientError) transientError = true;
 
   if (nonceRes.nonce) {
     try {
@@ -1609,7 +1623,7 @@ async function fetchLiveSource3Search(
       }
       if (res.ok) {
         addItems(Source3Parser.parseSearchResults(raw, s3Base));
-      } else if (res.status >= 500 || res.status === 429) {
+      } else if (isNonMissHttpStatus(res.status)) {
         transientError = true;
       }
     } catch {
@@ -1637,7 +1651,7 @@ async function fetchLiveSource3Search(
         }
         if (res.ok) {
           addItems(Source3Parser.parseSearchResults(html, s3Base));
-        } else if (res.status >= 500 || res.status === 429) {
+        } else if (isNonMissHttpStatus(res.status)) {
           transientError = true;
         }
       } catch {
@@ -2307,11 +2321,11 @@ async function fetchSeriesEpisodesFromSource1(
         return entry;
       }
       if (!res.ok) {
-        if (res.status >= 500 || res.status === 429) transientError = true;
+        if (isNonMissHttpStatus(res.status)) transientError = true;
         return null;
       }
 
-      let episodes = parseMadaraEpisodesHtml(html);
+      let episodes = parseMadaraEpisodesHtml(html, seriesUrl);
       if (episodes.length <= 1) {
         const ajaxUrl = `${seriesUrl.replace(/\/+$/, '')}/ajax/chapters/`;
         try {
@@ -2328,7 +2342,7 @@ async function fetchSeriesEpisodesFromSource1(
           );
           if (ajaxRes.ok) {
             const ajaxHtml = await ajaxRes.text();
-            const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml);
+            const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml, seriesUrl);
             if (ajaxEps.length > episodes.length) {
               episodes = ajaxEps;
             }
@@ -2346,11 +2360,15 @@ async function fetchSeriesEpisodesFromSource1(
             );
             if (ajaxGetRes.ok) {
               const ajaxHtml = await ajaxGetRes.text();
-              const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml);
+              const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml, seriesUrl);
               if (ajaxEps.length > episodes.length) {
                 episodes = ajaxEps;
               }
+            } else if (isNonMissHttpStatus(ajaxGetRes.status)) {
+              transientError = true;
             }
+          } else if (isNonMissHttpStatus(ajaxRes.status)) {
+            transientError = true;
           }
         } catch {
           // Keep initial episodes
@@ -3522,14 +3540,14 @@ async function discoverSource2AllSeasonsFromRoot(
         { headers: pickStealthHeaders(botSeed, `${s2Base}/`) },
         5500
       );
-      if (!rootRes.ok) {
-        if (rootRes.status >= 500 || rootRes.status === 429) transientError = true;
-        continue;
-      }
       const rootHtml = await rootRes.text();
       if (detectAntiBotChallenge(rootRes.status, rootHtml)) {
         markSourceAntiBot('source2', rootRes.status);
         return { seasonsByNumber, antiBotBlocked: true, transientError: false };
+      }
+      if (!rootRes.ok) {
+        if (isNonMissHttpStatus(rootRes.status)) transientError = true;
+        continue;
       }
 
       const vfLinks = Source2Parser.parseSeasonLinksWithNumbers(rootHtml, rootUrl, 'VF');
@@ -3595,23 +3613,46 @@ async function fetchSeriesEpisodesFromSource2(
       return { episodes: [], pageUrl, pageHtml: '', antiBotBlocked: true };
     }
     if (!res.ok) {
-      if (res.status >= 500 || res.status === 429) transientError = true;
+      if (isNonMissHttpStatus(res.status)) transientError = true;
       return null;
     }
 
     let episodes = Source2Parser.parseEpisodes(html, pageUrl);
     let combinedHtml = html;
     if (episodes.length === 0) {
-      const epJsUrl = `${pageUrl.replace(/\/+$/, '')}/episodes.js`;
-      const jsRes = await fetchWithTimeout(
-        epJsUrl,
-        { headers: pickStealthHeaders(botSeed, pageUrl) },
-        5500
-      ).catch(() => null);
-      if (jsRes && jsRes.ok) {
-        const jsText = await jsRes.text();
-        combinedHtml = `${html}\n${jsText}`;
-        episodes = Source2Parser.parseEpisodes(combinedHtml, pageUrl);
+      const scriptSrcMatch = html.match(
+        /<script\b[^>]*\bsrc=["']([^"']*episodes[^"']*\.js[^"']*)["']/i
+      );
+      const scriptJsUrl = scriptSrcMatch?.[1]
+        ? normalizeCandidateUrl(scriptSrcMatch[1], pageUrl)
+        : null;
+      const defaultJsUrl = `${pageUrl.replace(/\/+$/, '')}/episodes.js`;
+      const epJsCandidates = Array.from(
+        new Set([scriptJsUrl, defaultJsUrl].filter((u): u is string => Boolean(u)))
+      );
+
+      for (const epJsUrl of epJsCandidates) {
+        try {
+          const jsRes = await fetchWithTimeout(
+            epJsUrl,
+            { headers: pickStealthHeaders(botSeed, pageUrl) },
+            5500
+          );
+          const jsText = await jsRes.text();
+          if (detectAntiBotChallenge(jsRes.status, jsText)) {
+            markSourceAntiBot('source2', jsRes.status);
+            return { episodes: [], pageUrl, pageHtml: '', antiBotBlocked: true };
+          }
+          if (!jsRes.ok) {
+            if (isNonMissHttpStatus(jsRes.status)) transientError = true;
+            continue;
+          }
+          combinedHtml = `${html}\n${jsText}`;
+          episodes = Source2Parser.parseEpisodes(combinedHtml, pageUrl);
+          if (episodes.length > 0) break;
+        } catch {
+          transientError = true;
+        }
       }
     }
     if (episodes.length > 0) {
@@ -3626,14 +3667,14 @@ async function fetchSeriesEpisodesFromSource2(
       { headers: pickStealthHeaders(botSeed, `${s2Base}/`) },
       5500
     );
-    if (!rootRes.ok) {
-      if (rootRes.status >= 500 || rootRes.status === 429) transientError = true;
-      return null;
-    }
     const rootHtml = await rootRes.text();
     if (detectAntiBotChallenge(rootRes.status, rootHtml)) {
       markSourceAntiBot('source2', rootRes.status);
       return { episodes: [], pageUrl: rootUrl, pageHtml: '', antiBotBlocked: true };
+    }
+    if (!rootRes.ok) {
+      if (isNonMissHttpStatus(rootRes.status)) transientError = true;
+      return null;
     }
     const numberedSeasons = Source2Parser.parseSeasonLinksWithNumbers(rootHtml, rootUrl, lang);
     const matchingSeasonLinks = numberedSeasons
@@ -3733,6 +3774,10 @@ async function fetchSeriesEpisodesFromSource2(
         const hit =
           (await loadSeasonUrl(foundUrl).catch(() => null)) ||
           (await loadRootUrl(foundUrl).catch(() => null));
+        if (hit?.antiBotBlocked) {
+          source2EpisodeCache.set(cacheKey, { ...hit, expiresAt: Date.now() + 2 * 60 * 1000 });
+          return hit;
+        }
         if (hit && hit.episodes.length > 0) {
           try {
             const relPath = new URL(hit.pageUrl).pathname;
@@ -4258,7 +4303,7 @@ async function fetchSeriesEpisodesFromSource3(
       };
     }
     if (!res.ok) {
-      if (res.status >= 500 || res.status === 429) transientError = true;
+      if (isNonMissHttpStatus(res.status)) transientError = true;
       return null;
     }
 
@@ -4347,6 +4392,10 @@ async function fetchSeriesEpisodesFromSource3(
           ? best.path
           : `${s3Base}${best.path.startsWith('/') ? '' : '/'}${best.path}`;
         const hit = await tryAnimePage(foundUrl).catch(() => null);
+        if (hit?.antiBotBlocked) {
+          source3EpisodeCache.set(cacheKey, { ...hit, expiresAt: Date.now() + 2 * 60 * 1000 });
+          return hit;
+        }
         if (hit && hit.allEpisodes.length > 0) {
           source3EpisodeCache.set(cacheKey, { ...hit, expiresAt: Date.now() + 10 * 60 * 1000 });
           return hit;
@@ -6539,14 +6588,32 @@ async function discoverSeriesEpisodesAndPaths(
   const dynamicFingerprint = getDynamicSourcesFingerprint();
 
   if (!hasAnyEpInitial && totalVfCount === 0 && totalVostfrCount === 0) {
+    const prevAvailability = memoryStore.getAvailability(series.id, Infinity);
+    const hasStoredBackup =
+      memoryStore.getSourceConfig().storedIframesMode !== 'off' &&
+      memoryStore.getStoredSeasonsDetailForAnime(series).length > 0;
+    const hasAdminCoverage = hasAnyOverrideCoverage(adminOverride);
+    const preservePriorPositive = Boolean(
+      checkedBy === 'worker' &&
+        prevAvailability?.available &&
+        !hasAdminCoverage
+    );
+
     const reason = antiBotEncountered
       ? 'Vérification bloquée temporairement par la protection anti-bot de la source.'
-      : transientErrorEncountered
+      : transientErrorEncountered || preservePriorPositive
       ? 'Erreur réseau temporaire lors de la recherche sur les sources.'
       : "Cet animé n'est pas disponible dans StreamApp (aucun épisode trouvé sur les sources).";
 
-    // Only persist unavailable when all sources responded cleanly without anti-bot or transient errors
-    if (!antiBotEncountered && !transientErrorEncountered && activeSlots.length > 0) {
+    // Only persist unavailable when all sources responded cleanly without anti-bot, transient errors, or prior verified/stored coverage
+    if (
+      !antiBotEncountered &&
+      !transientErrorEncountered &&
+      !preservePriorPositive &&
+      !hasStoredBackup &&
+      !hasAdminCoverage &&
+      activeSlots.length > 0
+    ) {
       memoryStore.saveAvailability({
         animeId: series.id,
         title: series.title,
@@ -6569,7 +6636,7 @@ async function discoverSeriesEpisodesAndPaths(
       vostfrEpisodes: [],
       seasons: [],
       antiBotEncountered,
-      transientErrorEncountered,
+      transientErrorEncountered: Boolean(transientErrorEncountered || preservePriorPositive),
     };
   }
 
@@ -8730,7 +8797,7 @@ async function startServer(): Promise<void> {
         );
         const html = await pageRes.text();
         const antiBotBlocked = detectAntiBotChallenge(pageRes.status, html);
-        let episodes = !antiBotBlocked && pageRes.ok ? parseMadaraEpisodesHtml(html) : [];
+        let episodes = !antiBotBlocked && pageRes.ok ? parseMadaraEpisodesHtml(html, targetUrl) : [];
         if (!antiBotBlocked && pageRes.ok && episodes.length <= 1) {
           const ajaxUrl = `${targetUrl.replace(/\/+$/, '')}/ajax/chapters/`;
           try {
@@ -8747,7 +8814,7 @@ async function startServer(): Promise<void> {
             );
             if (ajaxRes.ok) {
               const ajaxHtml = await ajaxRes.text();
-              const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml);
+              const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml, targetUrl);
               if (ajaxEps.length > episodes.length) {
                 episodes = ajaxEps;
               }
@@ -8765,7 +8832,7 @@ async function startServer(): Promise<void> {
               );
               if (ajaxGetRes.ok) {
                 const ajaxHtml = await ajaxGetRes.text();
-                const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml);
+                const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml, targetUrl);
                 if (ajaxEps.length > episodes.length) {
                   episodes = ajaxEps;
                 }
@@ -9003,7 +9070,7 @@ async function startServer(): Promise<void> {
       }
 
       // Check if URL is an episode listing page (Source 1 / Source 2)
-      let madaraEps = pageRes.ok ? parseMadaraEpisodesHtml(html) : [];
+      let madaraEps = pageRes.ok ? parseMadaraEpisodesHtml(html, finalUrl) : [];
       if (pageRes.ok && madaraEps.length <= 1 && /^https?:\/\//i.test(finalUrl)) {
         const ajaxUrl = `${finalUrl.replace(/\/+$/, '')}/ajax/chapters/`;
         try {
@@ -9020,7 +9087,7 @@ async function startServer(): Promise<void> {
           );
           if (ajaxRes.ok) {
             const ajaxHtml = await ajaxRes.text();
-            const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml);
+            const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml, finalUrl);
             if (ajaxEps.length > madaraEps.length) {
               madaraEps = ajaxEps;
             }
@@ -9038,7 +9105,7 @@ async function startServer(): Promise<void> {
             );
             if (ajaxGetRes.ok) {
               const ajaxHtml = await ajaxGetRes.text();
-              const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml);
+              const ajaxEps = parseMadaraEpisodesHtml(ajaxHtml, finalUrl);
               if (ajaxEps.length > madaraEps.length) {
                 madaraEps = ajaxEps;
               }

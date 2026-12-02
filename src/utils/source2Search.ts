@@ -61,7 +61,9 @@ export async function fetchLiveSource2Search(
         break;
       }
       if (!res.ok) {
-        if (res.status >= 500 || res.status === 429) transientError = true;
+        if (res.status >= 500 || res.status === 429 || res.status === 401 || res.status === 403 || res.status === 406 || res.status === 408) {
+          transientError = true;
+        }
         continue;
       }
 
@@ -94,9 +96,11 @@ export async function fetchLiveSource2Search(
         antiBotBlocked = true;
       } else if (res.ok) {
         collectFromHtml(html);
+      } else if (res.status >= 500 || res.status === 429 || res.status === 401 || res.status === 403 || res.status === 406 || res.status === 408) {
+        transientError = true;
       }
     } catch {
-      // Optional endpoint; ignore if absent
+      transientError = true;
     }
   }
 

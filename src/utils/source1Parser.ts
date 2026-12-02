@@ -235,12 +235,78 @@ export function extractEpisodeNumberFromTextAndUrl(label: string, urlOrTarget?: 
   return null;
 }
 
+export function stripNonContentHtmlSections(html: string): string {
+  return html
+    .replace(/<aside\b[^>]*>[\s\S]*?<\/aside>/gi, ' ')
+    .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, ' ')
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, ' ');
+}
+
+export function extractBalancedBlocksByOpenRegex(
+  html: string,
+  openTagRegex: RegExp
+): Array<{ tagName: string; attrs: string; inner: string }> {
+  const blocks: Array<{ tagName: string; attrs: string; inner: string }> = [];
+  const flags = openTagRegex.flags.includes('g') ? openTagRegex.flags : `${openTagRegex.flags}g`;
+  const matcher = new RegExp(openTagRegex.source, flags);
+  let m: RegExpExecArray | null;
+
+  while ((m = matcher.exec(html)) !== null) {
+    const fullOpen = m[0];
+    const tagMatch = fullOpen.match(/^<([a-z0-9]+)/i);
+    if (!tagMatch) continue;
+    const tagName = tagMatch[1].toLowerCase();
+    const openEnd = m.index + fullOpen.length;
+    const tagScan = new RegExp(`<(\\/)?${tagName}\\b[^>]*>`, 'gi');
+    tagScan.lastIndex = openEnd;
+
+    let depth = 1;
+    let innerEnd = -1;
+    let tm: RegExpExecArray | null;
+    while ((tm = tagScan.exec(html)) !== null) {
+      if (tm[1]) {
+        depth--;
+        if (depth === 0) {
+          innerEnd = tm.index;
+          break;
+        }
+      } else if (!tm[0].endsWith('/>')) {
+        depth++;
+      }
+    }
+
+    if (innerEnd !== -1) {
+      blocks.push({
+        tagName,
+        attrs: m[1] || '',
+        inner: html.slice(openEnd, innerEnd),
+      });
+    }
+  }
+
+  return blocks;
+}
+
 /**
  * Extracts episode options from Madara's `select.selectpicker_chapter`,
  * `<li class="wp-manga-chapter">` links, or AJAX chapter list fragments.
  */
-export function parseMadaraEpisodesHtml(html: string): ParsedEpisodeOption[] {
+export function parseMadaraEpisodesHtml(html: string, baseUrl?: string): ParsedEpisodeOption[] {
   if (!html || typeof html !== 'string') return [];
+
+  const canonicalSeriesSlug = (() => {
+    const urlTarget =
+      baseUrl ||
+      html.match(/<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/i)?.[1] ||
+      '';
+    const m = urlTarget.match(/\/animes?\/([^/?#]+)/i);
+    if (!m?.[1]) return '';
+    return m[1]
+      .toLowerCase()
+      .replace(/-(?:vf|vostfr)$/i, '')
+      .replace(/[^a-z0-9]/g, '');
+  })();
 
   // Helper to parse options from a <select> block
   const parseFromSelectBlock = (optionsBlock: string): ParsedEpisodeOption[] => {
@@ -273,15 +339,16 @@ export function parseMadaraEpisodesHtml(html: string): ParsedEpisodeOption[] {
     return res;
   };
 
-  // Helper to parse from list elements (wp-manga-chapter, chapter-item, etc.)
+  // Helper to parse from balanced list elements (wp-manga-chapter, chapter-item, etc.)
   const parseFromListItems = (content: string): ParsedEpisodeOption[] => {
     const seen = new Set<number>();
     const res: ParsedEpisodeOption[] = [];
-    const itemRegex =
-      /<(?:li|div)\b[^>]*class=["'][^"']*(?:wp-manga-chapter|chapter-item|single-chapter)[^"']*["'][^>]*>([\s\S]*?)<\/(?:li|div)>/gi;
-    let itemMatch: RegExpExecArray | null;
-    while ((itemMatch = itemRegex.exec(content)) !== null) {
-      const block = itemMatch[1];
+    const itemBlocks = extractBalancedBlocksByOpenRegex(
+      content,
+      /<(?:li|div)\b([^>]*class=["'][^"']*(?:wp-manga-chapter|chapter-item|single-chapter)[^"']*["'][^>]*)>/gi
+    );
+    for (const item of itemBlocks) {
+      const block = item.inner;
       const aMatch = block.match(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
       if (!aMatch) continue;
       const href = decodeHtmlEntities(aMatch[1]);
@@ -317,47 +384,29 @@ export function parseMadaraEpisodesHtml(html: string): ParsedEpisodeOption[] {
     }
   }
 
-  // 2. Parse from list items (<li class="wp-manga-chapter">, etc.)
-  const listEps = parseFromListItems(html);
+  // 2. Parse from balanced list items (<li class="wp-manga-chapter">, etc.)
+  const mainContent = stripNonContentHtmlSections(html);
+  const wrapBlocks = extractBalancedBlocksByOpenRegex(
+    mainContent,
+    /<(?:div|ul)\b([^>]*class=["'][^"']*(?:listing-chapters_wrap|version-chap|manga-chapters-holder)[^"']*["'][^>]*)>/gi
+  );
+  const listEpsWrap =
+    wrapBlocks.length > 0 ? parseFromListItems(wrapBlocks.map((b) => b.inner).join('\n')) : [];
+  const listEpsAll = parseFromListItems(mainContent);
+  const listEps = listEpsWrap.length >= listEpsAll.length ? listEpsWrap : listEpsAll;
 
   // Pick the richer collection between select and list
   let candidateEps = listEps.length > bestSelectEps.length ? listEps : bestSelectEps;
 
-  // 3. Fallback: <div class="listing-chapters_wrap"> or version-chap or manga-chapters-holder
-  if (candidateEps.length === 0) {
-    const listingWrapMatch = html.match(
-      /<(?:div|ul)\b[^>]*class=["'][^"']*(?:listing-chapters_wrap|version-chap|manga-chapters-holder)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|ul)>/i
-    );
-    if (listingWrapMatch) {
-      const wrapContent = listingWrapMatch[1];
-      const seen = new Set<number>();
-      const aRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-      let am: RegExpExecArray | null;
-      while ((am = aRegex.exec(wrapContent)) !== null) {
-        const href = decodeHtmlEntities(am[1]);
-        const rawText = decodeHtmlEntities(am[2].replace(/<[^>]+>/g, '')).trim();
-        const num = extractEpisodeNumberFromTextAndUrl(rawText, href);
-        if (!num || num <= 0 || seen.has(num)) continue;
-        seen.add(num);
-        const slug = href.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '').split('/').pop() || `ep-${num}`;
-        candidateEps.push({
-          number: num,
-          label: rawText || `Épisode ${num}`,
-          slug,
-          href,
-        });
-      }
-    }
-  }
-
-  // 4. Fallback: general links matching episode/ep-
-  if (candidateEps.length === 0) {
-    const genericLinkRegex = /<a\b[^>]*href=["']([^"']*(?:episode|ep-|\/ep\/)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    let glm: RegExpExecArray | null;
+  // 3. Fallback: balanced <div class="listing-chapters_wrap"> or version-chap or manga-chapters-holder anchors
+  if (candidateEps.length === 0 && wrapBlocks.length > 0) {
+    const wrapContent = wrapBlocks.map((b) => b.inner).join('\n');
     const seen = new Set<number>();
-    while ((glm = genericLinkRegex.exec(html)) !== null) {
-      const href = decodeHtmlEntities(glm[1]);
-      const rawText = decodeHtmlEntities(glm[2].replace(/<[^>]+>/g, '')).trim();
+    const aRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let am: RegExpExecArray | null;
+    while ((am = aRegex.exec(wrapContent)) !== null) {
+      const href = decodeHtmlEntities(am[1]);
+      const rawText = decodeHtmlEntities(am[2].replace(/<[^>]+>/g, '')).trim();
       const num = extractEpisodeNumberFromTextAndUrl(rawText, href);
       if (!num || num <= 0 || seen.has(num)) continue;
       seen.add(num);
@@ -367,6 +416,49 @@ export function parseMadaraEpisodesHtml(html: string): ParsedEpisodeOption[] {
         label: rawText || `Épisode ${num}`,
         slug,
         href,
+      });
+    }
+  }
+
+  // 4. Fallback: general links in main content matching episode/ep-, scoped by series slug when possible
+  if (candidateEps.length === 0) {
+    const genericLinkRegex = /<a\b[^>]*href=["']([^"']*(?:episode|ep-|\/ep\/)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const rawLinks: Array<{ href: string; rawText: string; num: number; pathSeriesSlug: string }> = [];
+    let glm: RegExpExecArray | null;
+    while ((glm = genericLinkRegex.exec(mainContent)) !== null) {
+      const href = decodeHtmlEntities(glm[1]);
+      const rawText = decodeHtmlEntities(glm[2].replace(/<[^>]+>/g, '')).trim();
+      const num = extractEpisodeNumberFromTextAndUrl(rawText, href);
+      if (!num || num <= 0) continue;
+      const slugMatch = href.match(/\/animes?\/([^/?#]+)\//i);
+      const pathSeriesSlug = slugMatch?.[1]
+        ? slugMatch[1]
+            .toLowerCase()
+            .replace(/-(?:vf|vostfr)$/i, '')
+            .replace(/[^a-z0-9]/g, '')
+        : '';
+      rawLinks.push({ href, rawText, num, pathSeriesSlug });
+    }
+
+    const hasCanonicalMatches =
+      Boolean(canonicalSeriesSlug) &&
+      rawLinks.some((r) => r.pathSeriesSlug && r.pathSeriesSlug.includes(canonicalSeriesSlug));
+    const filteredLinks = hasCanonicalMatches
+      ? rawLinks.filter((r) => !r.pathSeriesSlug || r.pathSeriesSlug.includes(canonicalSeriesSlug))
+      : rawLinks;
+
+    const seen = new Set<number>();
+    for (const item of filteredLinks) {
+      if (seen.has(item.num)) continue;
+      seen.add(item.num);
+      const slug =
+        item.href.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '').split('/').pop() ||
+        `ep-${item.num}`;
+      candidateEps.push({
+        number: item.num,
+        label: item.rawText || `Épisode ${item.num}`,
+        slug,
+        href: item.href,
       });
     }
   }
@@ -645,21 +737,35 @@ export function extractDirectMediaUrlsFromHtml(
 }
 
 /**
- * Detects Cloudflare / DDoS-Guard / anti-bot HTML challenge responses.
+ * Detects Cloudflare / DDoS-Guard / WAF / anti-bot HTML challenge responses.
  */
 export function detectAntiBotChallenge(status: number, bodySample: string): boolean {
-  const sample = bodySample.slice(0, 6000).toLowerCase();
+  const sample = (bodySample || '').slice(0, 8000).toLowerCase();
   const hasChallengeMarkers =
     sample.includes('just a moment') ||
+    sample.includes('just a second') ||
     sample.includes('attention required! | cloudflare') ||
     sample.includes('_cf_chl_opt') ||
     sample.includes('cf-browser-verification') ||
+    sample.includes('cf-turnstile') ||
+    sample.includes('challenge-platform') ||
     sample.includes('challenges.cloudflare.com') ||
+    sample.includes('checking your browser') ||
     sample.includes('ddos-guard') ||
-    sample.includes('enable javascript and cookies to continue');
+    sample.includes('enable javascript and cookies to continue') ||
+    sample.includes('you have been blocked') ||
+    sample.includes('access denied') ||
+    sample.includes('sucuri website firewall') ||
+    sample.includes('wordfence') ||
+    sample.includes('imunify360') ||
+    sample.includes('bot protection');
 
   if (hasChallengeMarkers) return true;
-  if ((status === 403 || status === 503 || status === 429) && sample.includes('cloudflare')) {
+  if (
+    status === 403 ||
+    status === 429 ||
+    (status === 503 && (sample.includes('cloudflare') || sample.includes('ddos') || sample.includes('ray id')))
+  ) {
     return true;
   }
   return false;
