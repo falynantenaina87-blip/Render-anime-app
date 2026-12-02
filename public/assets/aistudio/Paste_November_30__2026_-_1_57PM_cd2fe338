@@ -1,0 +1,951 @@
+{
+  "inspector": "VidGrab AI Site Inspector v2",
+  "anonymized": true,
+  "eventsCount": 156,
+  "hostsLegend": {
+    "source1.test": "site_source",
+    "host1.test": "lecteur_ou_cdn",
+    "host2.test": "lecteur_ou_cdn",
+    "host3.test": "lecteur_ou_cdn",
+    "embed4-okru.test": "lecteur_ou_cdn",
+    "host5.test": "lecteur_ou_cdn",
+    "host6.test": "lecteur_ou_cdn",
+    "host7.test": "lecteur_ou_cdn",
+    "host8.test": "lecteur_ou_cdn",
+    "host9.test": "lecteur_ou_cdn",
+    "host10.test": "lecteur_ou_cdn"
+  },
+  "events": [
+    {
+      "time": "13:54:26.591",
+      "category": "SYS",
+      "summary": "Journal des actions réinitialisé"
+    },
+    {
+      "time": "13:54:35.668",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style.basic.css?ver=4.14.7"
+    },
+    {
+      "time": "13:54:35.669",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style-simple-red.css?ver=4.14.7"
+    },
+    {
+      "time": "13:54:35.727",
+      "category": "NAV",
+      "summary": "Navigation: https:\/\/source1.test\/"
+    },
+    {
+      "time": "13:54:36.708",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1"
+    },
+    {
+      "time": "13:54:37.390",
+      "category": "DOM",
+      "summary": "Structure \/",
+      "details": "{\"reason\":\"page_finished\",\"path\":\"\/\",\"cf\":false,\"forms\":[{\"action\":\"https:\/\/source1.test\/\",\"method\":\"get\",\"input\":\"input#header-search-input.md-search-input\"}],\"selects\":[],\"linksCount\":56,\"linksSample\":[{\"text\":\"Animes\",\"href\":\"https:\/\/source1.test\/animes\/\"},{\"text\":\"La Comtesse de Monte-Cristo\\n\\nS01 · \",\"href\":\"https:\/\/source1.test\/episode\/la-comtesse-de-monte-cristo-1x8\/\"},{\"text\":\"Dumas\\n\\nS03 · Ép. 11\\nDRAME\\nNEW!\\n\\n6 h\",\"href\":\"https:\/\/source1.test\/episode\/dumas-3x11\/\"},{\"text\":\"Nuits blanches\\n\\nS01 · Ép. 4\\nSÉRIE\\nN\",\"href\":\"https:\/\/source1.test\/episode\/nuits-blanches-1x4\/\"},{\"text\":\"The Institute\\n\\nS02 · Ép. 4\\nSÉRIE\\nNE\",\"href\":\"https:\/\/source1.test\/episode\/the-institute-2x4\/\"}],\"iframes\":[],\"jsVars\":[]}"
+    },
+    {
+      "time": "13:54:37.973",
+      "category": "CLICK",
+      "summary": "Clic button.md-search-icon",
+      "details": "\/"
+    },
+    {
+      "time": "13:54:46.961",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Juju",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Juju"
+    },
+    {
+      "time": "13:54:46.966",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Juju"
+    },
+    {
+      "time": "13:54:47.859",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujut",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujut"
+    },
+    {
+      "time": "13:54:47.862",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujut"
+    },
+    {
+      "time": "13:54:48.344",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujutsu",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujutsu"
+    },
+    {
+      "time": "13:54:48.347",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujutsu"
+    },
+    {
+      "time": "13:54:49.025",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujutsu kaisen",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujutsu kaisen"
+    },
+    {
+      "time": "13:54:49.030",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Jujutsu kaisen"
+    },
+    {
+      "time": "13:54:52.113",
+      "category": "NAV",
+      "summary": "Navigation: https:\/\/source1.test\/recherche\/?s=Jujutsu kaisen"
+    },
+    {
+      "time": "13:54:52.154",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style.basic.css?ver=4.14.7"
+    },
+    {
+      "time": "13:54:52.157",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style-simple-red.css?ver=4.14.7"
+    },
+    {
+      "time": "13:54:52.256",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036092105&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAEAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=3&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=1&tag_exp=<len:79>&sid=1796036039&sct=5&seg=1&dl=<len:48>&dr=https:\/\/coflix.red\/&dt=Recherche | Coflix&en=view_search_results&ep.search_term=Jujutsu kaisen&tfd=1541"
+    },
+    {
+      "time": "13:54:52.300",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/google.com\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036092105&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAEAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=3&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=1&tag_exp=<len:79>&sid=1796036039&sct=5&seg=1&dl=<len:48>&dr=https:\/\/coflix.red\/&dt=Recherche | Coflix&en=view_search_results&ep.search_term=Jujutsu kaisen&tfd=1541&gaf=1"
+    },
+    {
+      "time": "13:54:52.567",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?fsa=1"
+    },
+    {
+      "time": "13:54:52.589",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1"
+    },
+    {
+      "time": "13:54:53.210",
+      "category": "DOM",
+      "summary": "Structure \/recherche\/",
+      "details": "{\"reason\":\"page_finished\",\"path\":\"\/recherche\/\",\"cf\":false,\"forms\":[{\"action\":\"https:\/\/source1.test\/\",\"method\":\"get\",\"input\":\"input#header-search-input.md-search-input\"}],\"selects\":[],\"linksCount\":4,\"linksSample\":[{\"text\":\"Animes\",\"href\":\"https:\/\/source1.test\/animes\/\"},{\"text\":\"\",\"href\":\"https:\/\/source1.test\/anime\/jujutsu-kaisen\/\"},{\"text\":\"Jujutsu Kaisen\",\"href\":\"https:\/\/source1.test\/anime\/jujutsu-kaisen\/\"},{\"text\":\"Animes\",\"href\":\"https:\/\/source1.test\/animes\/\"}],\"iframes\":[],\"jsVars\":[]}"
+    },
+    {
+      "time": "13:55:02.997",
+      "category": "CLICK",
+      "summary": "Clic a",
+      "details": "https:\/\/source1.test\/anime\/jujutsu-kaisen\/"
+    },
+    {
+      "time": "13:55:20.692",
+      "category": "CLICK",
+      "summary": "Clic div.cf-episode-item \"36 Jujutsu Kaisen 1x36\"",
+      "details": "\/anime\/jujutsu-kaisen\/"
+    },
+    {
+      "time": "13:55:22.039",
+      "category": "NAV",
+      "summary": "Navigation: https:\/\/source1.test\/episode\/jujutsu-kaisen-1x36\/"
+    },
+    {
+      "time": "13:55:22.108",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style.basic.css?ver=4.14.7"
+    },
+    {
+      "time": "13:55:22.109",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style-simple-red.css?ver=4.14.7"
+    },
+    {
+      "time": "13:55:22.112",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/plyr\/3.7.8\/plyr.min.css?ver=3.7.8"
+    },
+    {
+      "time": "13:55:22.265",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/hls.js\/1.5.15\/hls.min.js?ver=1.5.15"
+    },
+    {
+      "time": "13:55:22.265",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/plyr\/3.7.8\/plyr.min.js?ver=3.7.8"
+    },
+    {
+      "time": "13:55:22.444",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?fsa=1"
+    },
+    {
+      "time": "13:55:22.459",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1"
+    },
+    {
+      "time": "13:55:22.547",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/cdn-cgi\/challenge-platform\/h\/g\/turnstile\/f\/av0\/rch\/6kzbo\/0x4AAAAAADzeS_wxTaceDy9O\/auto\/fbE\/new\/normal?lang=auto"
+    },
+    {
+      "time": "13:55:23.522",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=36&tid=85640&anime=1",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=36&tid=85640&anime=1"
+    },
+    {
+      "time": "13:55:23.524",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=36&tid=85640&anime=1"
+    },
+    {
+      "time": "13:55:23.550",
+      "category": "DOM",
+      "summary": "Structure \/episode\/jujutsu-kaisen-1x36\/",
+      "details": "{\"reason\":\"page_finished\",\"path\":\"\/episode\/jujutsu-kaisen-1x36\/\",\"cf\":false,\"forms\":[{\"action\":\"https:\/\/source1.test\/\",\"method\":\"get\",\"input\":\"input#header-search-input.md-search-input\"}],\"selects\":[],\"linksCount\":36,\"linksSample\":[{\"text\":\"Animes\",\"href\":\"https:\/\/source1.test\/animes\/\"},{\"text\":\"Jujutsu Kaisen\",\"href\":\"https:\/\/source1.test\/anime\/jujutsu-kaisen\/\"},{\"text\":\"\",\"href\":\"\/\/image.tmdb.org\/t\/p\/original\/gmECX1DvFgdUPjtio2zaL8BPYPu.jpg\"},{\"text\":\"\",\"href\":\"https:\/\/embed4-okru.test\/sharer\/sharer.php?u=<len:40>\"},{\"text\":\"\",\"href\":\"https:\/\/host5.test\/intent\/tweet?url=<len:40>&text=Jujutsu Kaisen \"}],\"iframes\":[],\"jsVars\":[]}"
+    },
+    {
+      "time": "13:55:27.601",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036122055&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAAAAQ&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=6&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=1&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:47>&dr=<len:40>&dt=<len:55>&en=page_view&_ee=1&gap.plf=5&tfd=6900"
+    },
+    {
+      "time": "13:55:27.615",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/google.com\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036122055&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAAAAQ&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=6&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=1&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:47>&dr=<len:40>&dt=<len:55>&en=page_view&_ee=1&gap.plf=5&tfd=6900&gaf=1"
+    },
+    {
+      "time": "13:55:28.969",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=36&tid=85640&anime=1",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=36&tid=85640&anime=1"
+    },
+    {
+      "time": "13:55:28.972",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=36&tid=85640&anime=1"
+    },
+    {
+      "time": "13:55:29.520",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:31.063",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/cdn-cgi\/challenge-platform\/h\/g\/turnstile\/f\/av0\/rch\/kuuah\/0x4AAAAAAB1lYM4TKkK5Qg0z\/light\/fbE\/new\/normal?lang=auto"
+    },
+    {
+      "time": "13:55:31.671",
+      "category": "IFRAME",
+      "summary": "Lecteur cloudflare (cf-url)",
+      "details": "https:\/\/host3.test\/cdn-cgi\/challenge-platform\/h\/g\/turnstile\/f\/av0\/rch\/kuuah\/0x4AAAAAAB1lYM4TKkK5Qg0z\/light\/fbE\/new\/normal?lang=auto"
+    },
+    {
+      "time": "13:55:35.238",
+      "category": "IFRAME",
+      "summary": "Lecteur cloudflare (cf-url)",
+      "details": "https:\/\/host3.test\/cdn-cgi\/challenge-platform\/h\/g\/turnstile\/f\/av0\/rch\/kuuah\/0x4AAAAAAB1lYM4TKkK5Qg0z\/light\/fbE\/new\/normal?lang=auto"
+    },
+    {
+      "time": "13:55:37.325",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:37.548",
+      "category": "IFRAME",
+      "summary": "Lecteur cloudflare (cf-url)",
+      "details": "https:\/\/host3.test\/cdn-cgi\/challenge-platform\/h\/g\/turnstile\/f\/av0\/rch\/kuuah\/0x4AAAAAAB1lYM4TKkK5Qg0z\/light\/fbE\/new\/normal?lang=auto"
+    },
+    {
+      "time": "13:55:38.884",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/crypto-js\/4.2.0\/crypto-js.min.js"
+    },
+    {
+      "time": "13:55:38.884",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/bootstrap\/5.3.3\/js\/bootstrap.min.js"
+    },
+    {
+      "time": "13:55:38.887",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/videojs-contrib-ads\/7.5.2\/videojs-contrib-ads.min.js"
+    },
+    {
+      "time": "13:55:38.895",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/videojs-ima\/2.4.0\/videojs.ima.min.js"
+    },
+    {
+      "time": "13:55:40.890",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (btn)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:40.908",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/api\/player-ads"
+    },
+    {
+      "time": "13:55:42.375",
+      "category": "SNIFF",
+      "summary": "Flux MP4 capturé (Auto)",
+      "details": "https:\/\/host7.test\/video\/fww1\/75\/s8\/2\/O\/g\/S\/O\/OgSOz.aaa.mp4"
+    },
+    {
+      "time": "13:55:44.714",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:46.595",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:48.691",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:50.794",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:51.144",
+      "category": "CLICK",
+      "summary": "Clic button.cfp-menu-btn \"Serveur 2 8\"",
+      "details": "\/episode\/jujutsu-kaisen-1x36\/"
+    },
+    {
+      "time": "13:55:52.240",
+      "category": "API",
+      "summary": "fetch POST https:\/\/source1.test\/wp-admin\/admin-ajax.php",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php"
+    },
+    {
+      "time": "13:55:52.246",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php"
+    },
+    {
+      "time": "13:55:52.812",
+      "category": "CLICK",
+      "summary": "Clic button.cfp-item.is-embed \"Lecteurvideo Lecteur\"",
+      "details": "\/episode\/jujutsu-kaisen-1x36\/"
+    },
+    {
+      "time": "13:55:52.815",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-json\/coflix\/v1\/play?k=res4:tmdb95479:tv:1:36:t85640&i=0",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/play?k=res4:tmdb95479:tv:1:36:t85640&i=0"
+    },
+    {
+      "time": "13:55:52.892",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty"
+    },
+    {
+      "time": "13:55:53.664",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host8.test\/embed.php?id=86687&t=<len:171>"
+    },
+    {
+      "time": "13:55:57.917",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86687&t=<len:171>"
+    },
+    {
+      "time": "13:55:58.400",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host8.test\/video.php?link=<len:424>&sb=2"
+    },
+    {
+      "time": "13:55:58.850",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/crypto-js\/3.1.9-1\/crypto-js.js"
+    },
+    {
+      "time": "13:55:59.196",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty?t=<len:171>"
+    },
+    {
+      "time": "13:55:59.823",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86687&t=<len:171>"
+    },
+    {
+      "time": "13:55:59.847",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/api\/player-ads"
+    },
+    {
+      "time": "13:55:59.859",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (btn)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty?t=<len:171>"
+    },
+    {
+      "time": "13:56:01.390",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty?t=<len:171>"
+    },
+    {
+      "time": "13:56:01.912",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86687&t=<len:171>"
+    },
+    {
+      "time": "13:56:03.478",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (video)",
+      "details": "https:\/\/host6.test\/embed\/Ap9cVQty?t=<len:171>"
+    },
+    {
+      "time": "13:56:03.576",
+      "category": "API",
+      "summary": "XHR GET https:\/\/source1.test\/episode\/jujutsu-kaisen-1x37\/",
+      "details": "https:\/\/source1.test\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:03.579",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:04.016",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86687&t=<len:171>"
+    },
+    {
+      "time": "13:56:04.477",
+      "category": "CLICK",
+      "summary": "Clic a.cf-ep-nav-btn \"Épisode 37\"",
+      "details": "https:\/\/source1.test\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:04.938",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/cdn-cgi\/challenge-platform\/h\/g\/turnstile\/f\/av0\/rch\/9tddf\/0x4AAAAAADzeS_wxTaceDy9O\/auto\/fbE\/new\/normal?lang=auto"
+    },
+    {
+      "time": "13:56:05.018",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=37&tid=85641&anime=1",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=37&tid=85641&anime=1"
+    },
+    {
+      "time": "13:56:05.020",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/resolve?tmdb=95479&type=tv&season=1&episode=37&tid=85641&anime=1"
+    },
+    {
+      "time": "13:56:09.252",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/embed\/JQwYYG2x"
+    },
+    {
+      "time": "13:56:11.552",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/crypto-js\/4.2.0\/crypto-js.min.js"
+    },
+    {
+      "time": "13:56:11.554",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/bootstrap\/5.3.3\/js\/bootstrap.min.js"
+    },
+    {
+      "time": "13:56:11.557",
+      "category": "CLICK",
+      "summary": "Clic button.cfp-menu-btn \"Serveur 2 8\"",
+      "details": "\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:11.559",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/videojs-contrib-ads\/7.5.2\/videojs-contrib-ads.min.js"
+    },
+    {
+      "time": "13:56:11.560",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/videojs-ima\/2.4.0\/videojs.ima.min.js"
+    },
+    {
+      "time": "13:56:11.932",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036122055&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAAAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=6&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=2&tag_exp=<len:89>&dl=<len:47>&dr=<len:47>&sid=1796036039&sct=5&seg=1&dt=<len:55>&en=page_view&gap.plf=5&_et=29169&tfd=51228"
+    },
+    {
+      "time": "13:56:11.958",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/google.com\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036122055&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAAAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=6&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=2&tag_exp=<len:89>&dl=<len:47>&dr=<len:47>&sid=1796036039&sct=5&seg=1&dt=<len:55>&en=page_view&gap.plf=5&_et=29169&tfd=51228&gaf=1"
+    },
+    {
+      "time": "13:56:12.105",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (btn)",
+      "details": "https:\/\/host6.test\/embed\/JQwYYG2x"
+    },
+    {
+      "time": "13:56:12.114",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host6.test\/api\/player-ads"
+    },
+    {
+      "time": "13:56:12.557",
+      "category": "SNIFF",
+      "summary": "Flux MP4 capturé (Auto)",
+      "details": "https:\/\/host7.test\/video\/fwe2\/1a\/s8\/2\/0\/A\/7\/O\/0A7Oz.aaa.mp4"
+    },
+    {
+      "time": "13:56:12.948",
+      "category": "CLICK",
+      "summary": "Clic button.cfp-item.is-embed \"Lecteurvideo Lecteur\"",
+      "details": "\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:12.949",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-json\/coflix\/v1\/play?k=res4:tmdb95479:tv:1:37:t85641&i=0",
+      "details": "https:\/\/source1.test\/wp-json\/coflix\/v1\/play?k=res4:tmdb95479:tv:1:37:t85641&i=0"
+    },
+    {
+      "time": "13:56:13.526",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:15.017",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:17.095",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:19.193",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:21.310",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:21.409",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host8.test\/video.php?link=<len:120>&sb=2"
+    },
+    {
+      "time": "13:56:21.809",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host3.test\/ajax\/libs\/crypto-js\/3.1.9-1\/crypto-js.js"
+    },
+    {
+      "time": "13:56:21.850",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host9.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:23.115",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:23.879",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:25.150",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:26.652",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:27.165",
+      "category": "CLICK",
+      "summary": "Clic button.cfp-menu-btn \"Serveur 2 8\"",
+      "details": "\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:27.247",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:28.391",
+      "category": "CLICK",
+      "summary": "Clic div.cfp-menu.has-active \"Serveur 2 8 Lecteurvideo Lecteur Emmmmbed Direct VF Vidmoly \"",
+      "details": "2"
+    },
+    {
+      "time": "13:56:29.348",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:29.450",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:31.158",
+      "category": "CLICK",
+      "summary": "Clic button.md-search-icon",
+      "details": "\/episode\/jujutsu-kaisen-1x37\/"
+    },
+    {
+      "time": "13:56:31.444",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:31.897",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:33.551",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:34.348",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:34.958",
+      "category": "API",
+      "summary": "fetch POST https:\/\/source1.test\/wp-admin\/admin-ajax.php",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php"
+    },
+    {
+      "time": "13:56:34.966",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php"
+    },
+    {
+      "time": "13:56:35.650",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:36.333",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Cha",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Cha"
+    },
+    {
+      "time": "13:56:36.339",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Cha"
+    },
+    {
+      "time": "13:56:36.798",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:36.943",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chain",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chain"
+    },
+    {
+      "time": "13:56:36.948",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chain"
+    },
+    {
+      "time": "13:56:37.747",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:38.580",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsa",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsa"
+    },
+    {
+      "time": "13:56:38.586",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsa"
+    },
+    {
+      "time": "13:56:39.041",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsaw",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsaw"
+    },
+    {
+      "time": "13:56:39.046",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsaw"
+    },
+    {
+      "time": "13:56:39.323",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:39.762",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawm",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawm"
+    },
+    {
+      "time": "13:56:39.768",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawm"
+    },
+    {
+      "time": "13:56:39.844",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:40.957",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawmab",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawmab"
+    },
+    {
+      "time": "13:56:40.964",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawmab"
+    },
+    {
+      "time": "13:56:41.345",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:41.946",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:42.096",
+      "category": "API",
+      "summary": "fetch GET https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawman",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawman"
+    },
+    {
+      "time": "13:56:42.103",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-admin\/admin-ajax.php?action=mdtheme_live_search&nonce=0dfbe91631&q=Chainsawman"
+    },
+    {
+      "time": "13:56:44.051",
+      "category": "IFRAME",
+      "summary": "Lecteur play_ready (container)",
+      "details": "https:\/\/host8.test\/embed.php?id=86688&t=<len:171>"
+    },
+    {
+      "time": "13:56:44.151",
+      "category": "IFRAME",
+      "summary": "Lecteur dead (File is no longer available as it expired or has been delete)",
+      "details": "https:\/\/host10.test\/e\/bc4xhndukay9"
+    },
+    {
+      "time": "13:56:44.868",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036122055&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAAAAQ&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=6&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=3&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:47>&dr=<len:47>&dt=<len:55>&en=user_engagement&gap.plf=5&_et=32465&tfd=84164"
+    },
+    {
+      "time": "13:56:44.943",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style.basic.css?ver=4.14.7"
+    },
+    {
+      "time": "13:56:44.944",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/source1.test\/wp-content\/plugins\/ajax-search-lite\/css\/style-simple-red.css?ver=4.14.7"
+    },
+    {
+      "time": "13:56:44.953",
+      "category": "NAV",
+      "summary": "Navigation: https:\/\/source1.test\/recherche\/?s=Chainsawman"
+    },
+    {
+      "time": "13:56:45.112",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036204961&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAEAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=12&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=1&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:43>&dr=<len:47>&dt=Recherche | Coflix&en=view_search_results&gap.plf=5&ep.search_term=Chainsawman&tfd=1694"
+    },
+    {
+      "time": "13:56:45.130",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036204961&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAAAAQ&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=12&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=2&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:43>&dr=<len:47>&dt=Recherche | Coflix&en=page_view&_ee=1&gap.plf=5&_et=3&tfd=1711"
+    },
+    {
+      "time": "13:56:45.131",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/google.com\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036204961&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAEAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=12&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=1&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:43>&dr=<len:47>&dt=Recherche | Coflix&en=view_search_results&gap.plf=5&ep.search_term=Chainsawman&tfd=1694&gaf=1"
+    },
+    {
+      "time": "13:56:45.144",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/google.com\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036204961&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AAAAAAQ&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=12&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=2&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:43>&dr=<len:47>&dt=Recherche | Coflix&en=page_view&_ee=1&gap.plf=5&_et=3&tfd=1711&gaf=1"
+    },
+    {
+      "time": "13:56:45.320",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?fsa=1"
+    },
+    {
+      "time": "13:56:45.344",
+      "category": "API",
+      "summary": "XHR GET https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1",
+      "details": "https:\/\/host1.test\/gid.js?userId=b2zl565036iu734165484o4c3oenw536&fsa=1"
+    },
+    {
+      "time": "13:56:45.942",
+      "category": "DOM",
+      "summary": "Structure \/recherche\/",
+      "details": "{\"reason\":\"page_finished\",\"path\":\"\/recherche\/\",\"cf\":false,\"forms\":[{\"action\":\"https:\/\/source1.test\/\",\"method\":\"get\",\"input\":\"input#header-search-input.md-search-input\"}],\"selects\":[],\"linksCount\":2,\"linksSample\":[{\"text\":\"Animes\",\"href\":\"https:\/\/source1.test\/animes\/\"},{\"text\":\"Animes\",\"href\":\"https:\/\/source1.test\/animes\/\"}],\"iframes\":[],\"jsVars\":[]}"
+    },
+    {
+      "time": "13:56:47.800",
+      "category": "CLICK",
+      "summary": "Clic div.md-search-actions \"CtrlK\"",
+      "details": "\/recherche\/"
+    },
+    {
+      "time": "13:56:50.132",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/host2.test\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036204961&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAAAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=12&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=3&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:43>&dr=<len:47>&dt=Recherche | Coflix&en=scroll&gap.plf=5&epn.percent_scrolled=90&_et=7&tfd=6713"
+    },
+    {
+      "time": "13:56:50.146",
+      "category": "API",
+      "summary": "Requête sous-ressource",
+      "details": "https:\/\/google.com\/g\/collect?v=2&tid=G-Y8J8NPBSFW&gtm=<len:39>&_p=1796036204961&gcd=13l3l3l3l1l1&npa=0&dma=0&_eu=AEAAAAQ&ae=a&cid=228863062.1795876470&frm=0&ngs=1&pscdl=noapi&rcb=12&sr=432x960&uaa=&uab=&uafvl=&uam=&uamb=1&uap=Android&uapv=&uaw=0&ul=fr-mg&_s=3&tag_exp=<len:89>&sid=1796036039&sct=5&seg=1&dl=<len:43>&dr=<len:47>&dt=Recherche | Coflix&en=scroll&gap.plf=5&epn.percent_scrolled=90&_et=7&tfd=6713&gaf=1"
+    }
+  ]
+}
