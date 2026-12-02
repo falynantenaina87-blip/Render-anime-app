@@ -21,12 +21,14 @@ import type {
   StoredIframesMode,
 } from '../types/stream.ts';
 import {
+  hasAnyOverrideCoverage,
   normalizeAdminOverride,
   normalizeAnnouncement,
   normalizeStaffPicks,
+  slugifyAnimeId,
   sortReportsByPriority,
 } from './adminData.ts';
-import { isIgnoredVideoHost, isSafePublicHttpUrl } from './source1Parser.ts';
+import { compactSearchKey, isIgnoredVideoHost, isSafePublicHttpUrl } from './source1Parser.ts';
 
 export const AVAILABLE_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 export const UNAVAILABLE_CACHE_TTL_MS = 45 * 60 * 1000;
@@ -936,7 +938,7 @@ export function mergePlaybackMemoryStates(
     }
   }
 
-  return {
+  return reconcileMemoryAvailability({
     ...normLocal,
     adminCredentialHash: normLocal.adminCredentialHash || normRemote.adminCredentialHash,
     adminOverrides: pickNewerRecordMap(
@@ -1007,7 +1009,7 @@ export function mergePlaybackMemoryStates(
           ? normLocal.worker.recentLogs
           : normRemote.worker.recentLogs,
     },
-  };
+  });
 }
 
 export function normalizeHostExclusionToken(raw: string | undefined): string {
@@ -1190,12 +1192,17 @@ export function getStoredSeasonsDetailForAnime(
   series: AnimeSeries
 ): AnimeSeasonDetail[] {
   const cleanId = series.id.trim().toLowerCase();
+  const candidateIds = new Set<string>([cleanId]);
+  if (series.slug) candidateIds.add(series.slug.trim().toLowerCase());
+  for (const s of series.seasons || []) {
+    if (s.slug) candidateIds.add(s.slug.trim().toLowerCase());
+  }
   const bySeason = new Map<number, { VF: Set<number>; VOSTFR: Set<number> }>();
 
   for (const [epKey, rec] of Object.entries(state.playersByEpisode)) {
     const parsed = parseEpisodeMemoryKey(epKey);
     const id = (rec.animeId || parsed?.animeId || '').trim().toLowerCase();
-    if (id !== cleanId) continue;
+    if (!candidateIds.has(id)) continue;
     if (!hasStoredIframeUrls(rec)) continue;
     const sNum = rec.seasonNumber || parsed?.seasonNumber || 1;
     const lang = rec.lang || parsed?.lang || 'VF';
@@ -1832,4 +1839,99 @@ export function markAnimesMissingIframesForRescan(
 ): PlaybackMemoryState {
   return markIncompleteAnimesForRescan(state, animeIds);
 }
+
+/**
+ * Reconciles `availability` against `adminOverrides` and stored iframe mirrors (`playersByEpisode`)
+ * so manually added or imported links can never remain shadowed by a stale `available: false` entry.
+ */
+export function reconcileMemoryAvailability(state: PlaybackMemoryState): PlaybackMemoryState {
+  const nextAvail: Record<string, AnimeAvailabilityRecord> = { ...state.availability };
+  let changed = false;
+
+  const storedIds = new Set<string>();
+  for (const [epKey, rec] of Object.entries(state.playersByEpisode || {})) {
+    if (!hasStoredIframeUrls(rec)) continue;
+    const parsed = parseEpisodeMemoryKey(epKey);
+    const id = (rec.animeId || parsed?.animeId || '').trim().toLowerCase();
+    if (id) storedIds.add(id);
+  }
+
+  for (const [key, rec] of Object.entries(nextAvail)) {
+    if (!rec.available && storedIds.has(key.toLowerCase())) {
+      delete nextAvail[key];
+      changed = true;
+    }
+  }
+
+  for (const [rawKey, ov] of Object.entries(state.adminOverrides || {})) {
+    if (!hasAnyOverrideCoverage(ov)) continue;
+    const key = (ov.animeId || rawKey).trim().toLowerCase();
+    if (!key) continue;
+
+    const titleSlug = slugifyAnimeId(ov.title || '');
+    const titleCompact = compactSearchKey(ov.title || '');
+
+    // Remove stale negative availability records under alias keys or matching titles
+    for (const [aKey, aRec] of Object.entries(nextAvail)) {
+      if (aRec.available) continue;
+      const cleanAKey = aKey.trim().toLowerCase();
+      const aCompact = compactSearchKey(aRec.title || '');
+      if (
+        cleanAKey === key ||
+        (titleSlug && cleanAKey === titleSlug) ||
+        (titleCompact.length >= 4 && aCompact === titleCompact)
+      ) {
+        delete nextAvail[aKey];
+        changed = true;
+      }
+    }
+
+    const hasManualLinks =
+      ov.vfEpisodes.length > 0 ||
+      ov.vostfrEpisodes.length > 0 ||
+      Boolean(ov.manualSeasons && ov.manualSeasons.length > 0);
+    if (hasManualLinks) {
+      const seasonNums = new Set<number>([1]);
+      for (const ms of ov.manualSeasons || []) seasonNums.add(ms.seasonNumber);
+      for (const ep of ov.vfEpisodes) seasonNums.add(ep.seasonNumber || 1);
+      for (const ep of ov.vostfrEpisodes) seasonNums.add(ep.seasonNumber || 1);
+      const prev = nextAvail[key];
+      const nextVfCount = Math.max(prev?.vfEpisodesCount || 0, ov.vfEpisodes.length);
+      const nextVostCount = Math.max(prev?.vostfrEpisodesCount || 0, ov.vostfrEpisodes.length);
+      if (
+        !prev ||
+        !prev.available ||
+        prev.vfEpisodesCount !== nextVfCount ||
+        prev.vostfrEpisodesCount !== nextVostCount
+      ) {
+        nextAvail[key] = {
+          animeId: key,
+          title: ov.title || prev?.title || key,
+          available: true,
+          vfEpisodesCount: nextVfCount,
+          vostfrEpisodesCount: nextVostCount,
+          vfPath: ov.source1VfPath ?? prev?.vfPath,
+          vostfrPath: ov.source1VostfrPath ?? prev?.vostfrPath,
+          source2VfPath: ov.source2VfPath ?? prev?.source2VfPath,
+          source2VostfrPath: ov.source2VostfrPath ?? prev?.source2VostfrPath,
+          source3VfPath: ov.source3VfPath ?? prev?.source3VfPath,
+          source3VostfrPath: ov.source3VostfrPath ?? prev?.source3VostfrPath,
+          sourcesFingerprint: prev?.sourcesFingerprint,
+          checkedBy: prev?.checkedBy || 'user',
+          verifiedDurationSec: prev?.verifiedDurationSec,
+          scannedEpisodesCount: prev?.scannedEpisodesCount,
+          downloadableEpisodesCount: prev?.downloadableEpisodesCount,
+          lastScannedEpisode: prev?.lastScannedEpisode,
+          scanComplete: prev?.scanComplete,
+          seasonsCount: Math.max(prev?.seasonsCount || 1, seasonNums.size),
+          checkedAt: ov.updatedAt || prev?.checkedAt || new Date().toISOString(),
+        };
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? { ...state, availability: nextAvail } : state;
+}
+
 

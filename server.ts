@@ -40,6 +40,8 @@ import type {
 } from './src/types/stream.ts';
 import {
   clampSeasonNumber,
+  findMatchingOverrideForSeries,
+  hasAnyOverrideCoverage,
   mergeManualEpisodes,
   mergeOverridesIntoCatalog,
   sanitizeAdminSourcePath,
@@ -70,6 +72,7 @@ import {
   buildSlugCandidates,
   clampAdSeconds,
   classifyPlayerLabel,
+  compactSearchKey,
   detectAntiBotChallenge,
   extractAjaxSearchProIds,
   extractDirectMediaUrlsFromHtml,
@@ -79,6 +82,7 @@ import {
   extractMadaraHostOptionMetas,
   extractMyTvQualityOptions,
   findBestCatalogMatch,
+  hasJapaneseChars,
   hasLatinLetters,
   heightToQualityLabel,
   isDeadEmbedPageHtml,
@@ -209,7 +213,7 @@ function getEffectivePrimaryUrlForEngine(engine: 'source1' | 'source2' | 'source
 function getDynamicSourcesFingerprint(): string {
   const cfg = getEffectiveSourceConfigWithEnv();
   const slots = getActiveSourceSlots();
-  const sig = `${cfg.balanceMode}|${cfg.priorityOrder.join(',')}|${slots
+  const sig = `v2|${cfg.balanceMode}|${cfg.priorityOrder.join(',')}|${slots
     .map((s) => `${s.slotKey}:${s.effectiveEngine}:${s.baseUrl}:${s.cookie ? '1' : '0'}`)
     .join(';')}`;
   return crypto.createHash('sha1').update(sig).digest('hex').slice(0, 12);
@@ -781,8 +785,17 @@ async function enrichWithTmdb(seriesList: AnimeSeries[]): Promise<AnimeSeries[]>
         const overview = typeof record.overview === 'string' && record.overview.trim().length > 12 ? record.overview.trim() : item.synopsis;
         const vote = typeof record.vote_average === 'number' && record.vote_average > 0 ? Number(record.vote_average.toFixed(1)) : item.rating;
 
+        const originalName =
+          typeof record.original_name === 'string' && record.original_name.trim().length >= 2
+            ? record.original_name.trim()
+            : item.originalTitle;
+        if (originalName) {
+          registerAniListAliases([item.id, item.slug, item.title], [originalName]);
+        }
+
         return {
           ...item,
+          originalTitle: originalName,
           synopsis: overview,
           rating: vote,
           posterUrl: posterPath ? `https://image.tmdb.org/t/p/w500${posterPath}` : item.posterUrl,
@@ -931,7 +944,7 @@ function registerAniListAliases(
     new Set(
       rawAliases
         .map((a) => (a || '').trim())
-        .filter((a) => a.length >= 2 && hasLatinLetters(a))
+        .filter((a) => a.length >= 2 && (hasLatinLetters(a) || hasJapaneseChars(a)))
     )
   );
   if (cleanAliases.length === 0) return;
@@ -945,6 +958,59 @@ function registerAniListAliases(
       : cleanAliases;
     aniListAliasesCache.set(k, { expiresAt, aliases: merged });
   }
+}
+
+function getKnownAliasesForSeries(series: {
+  id?: string;
+  slug?: string;
+  title?: string;
+  originalTitle?: string;
+  aliases?: string[];
+}): string[] {
+  const out = new Set<string>(series.aliases || []);
+  for (const k of [series.id, series.slug, series.title, series.originalTitle]) {
+    const clean = (k || '').trim().toLowerCase();
+    if (!clean) continue;
+    const entry = aniListAliasesCache.get(clean);
+    if (entry && Date.now() < entry.expiresAt) {
+      for (const a of entry.aliases) out.add(a);
+    }
+  }
+  return Array.from(out);
+}
+
+function withKnownAliases<
+  T extends {
+    id: string;
+    slug: string;
+    title: string;
+    originalTitle?: string;
+    aliases?: string[];
+  },
+>(series: T): T & { aliases?: string[] } {
+  const known = getKnownAliasesForSeries(series);
+  return known.length > 0 ? { ...series, aliases: known } : series;
+}
+
+function doesSeriesMatchTitleOrSlug(
+  item: AnimeSeries,
+  srcSlug: string,
+  srcTitle: string
+): boolean {
+  const cleanSrcSlug = srcSlug.trim().toLowerCase();
+  if (cleanSrcSlug && (item.slug.toLowerCase() === cleanSrcSlug || item.id.toLowerCase() === cleanSrcSlug)) {
+    return true;
+  }
+  const normSrc = normalizeSearchText(srcTitle);
+  const compactSrc = compactSearchKey(srcTitle);
+  const candidates = [item.title, item.originalTitle, ...getKnownAliasesForSeries(item)];
+  for (const cand of candidates) {
+    if (!cand) continue;
+    if (normSrc && normalizeSearchText(cand) === normSrc) return true;
+    if (compactSrc.length >= 4 && compactSearchKey(cand) === compactSrc) return true;
+    if (cand.trim() === srcTitle.trim() && srcTitle.trim().length >= 2) return true;
+  }
+  return false;
 }
 
 async function queryAniListGraphQl(
@@ -1021,10 +1087,11 @@ function aniListRecordToAnimeSeries(
     ? (media.synonyms as unknown[]).filter((s): s is string => typeof s === 'string')
     : [];
   registerAniListAliases(
-    [base.id, base.slug, base.title],
+    [base.id, base.slug, base.title, base.originalTitle],
     [
       typeof titleObj.romaji === 'string' ? titleObj.romaji : undefined,
       typeof titleObj.english === 'string' ? titleObj.english : undefined,
+      typeof titleObj.native === 'string' ? titleObj.native : undefined,
       ...synonyms,
     ]
   );
@@ -1158,6 +1225,7 @@ async function lookupAnimeTitleAliases(series: {
   slug?: string;
   title: string;
   originalTitle?: string;
+  tmdbId?: number;
 }): Promise<string[]> {
   const cacheKey = (series.id || series.slug || series.title).trim().toLowerCase();
   if (!cacheKey) return [];
@@ -1166,11 +1234,18 @@ async function lookupAnimeTitleAliases(series: {
     return cached.aliases;
   }
 
-  const cleanSearch = series.title
-    .replace(/\b(?:saison|season|part|partie)\s*\d+\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleanSearch.length < 2 || !hasLatinLetters(cleanSearch)) {
+  const stripSeasonWords = (s: string) =>
+    s
+      .replace(/\b(?:saison|season|part|partie)\s*\d+\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const cleanSearch = stripSeasonWords(series.title);
+  const cleanOrig = series.originalTitle ? stripSeasonWords(series.originalTitle) : '';
+  const searchCandidates = Array.from(
+    new Set([cleanOrig, cleanSearch].filter((q) => q.length >= 2 && (hasLatinLetters(q) || hasJapaneseChars(q))))
+  );
+  if (searchCandidates.length === 0) {
     return [];
   }
 
@@ -1180,41 +1255,71 @@ query ($search: String) {
     title {
       romaji
       english
+      native
     }
     synonyms
   }
 }`;
-  const data = await queryAniListGraphQl(query, { search: cleanSearch }, 3800);
-  const media =
-    data?.Media && typeof data.Media === 'object'
-      ? (data.Media as Record<string, unknown>)
-      : null;
-  if (!media) {
-    aniListAliasesCache.set(cacheKey, {
-      expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-      aliases: [],
-    });
-    return [];
-  }
 
-  const titleObj =
-    media.title && typeof media.title === 'object'
-      ? (media.title as Record<string, unknown>)
-      : {};
-  const synonyms = Array.isArray(media.synonyms)
-    ? (media.synonyms as unknown[]).filter((s): s is string => typeof s === 'string')
-    : [];
-  const collected = Array.from(
-    new Set(
-      [
+  const collectedSet = new Set<string>();
+  if (cleanOrig) collectedSet.add(cleanOrig);
+
+  // Query AniList by original Japanese/Romaji title first when present, then French/display title
+  for (const term of searchCandidates.slice(0, 2)) {
+    const data = await queryAniListGraphQl(query, { search: term }, 3800);
+    const media =
+      data?.Media && typeof data.Media === 'object'
+        ? (data.Media as Record<string, unknown>)
+        : null;
+    if (media) {
+      const titleObj =
+        media.title && typeof media.title === 'object'
+          ? (media.title as Record<string, unknown>)
+          : {};
+      const synonyms = Array.isArray(media.synonyms)
+        ? (media.synonyms as unknown[]).filter((s): s is string => typeof s === 'string')
+        : [];
+      for (const candidate of [
         typeof titleObj.romaji === 'string' ? titleObj.romaji.trim() : '',
         typeof titleObj.english === 'string' ? titleObj.english.trim() : '',
+        typeof titleObj.native === 'string' ? titleObj.native.trim() : '',
         ...synonyms.map((s) => s.trim()),
-      ].filter((a) => a.length >= 2 && hasLatinLetters(a))
-    )
-  ).slice(0, 6);
+      ]) {
+        if (candidate.length >= 2 && (hasLatinLetters(candidate) || hasJapaneseChars(candidate))) {
+          collectedSet.add(candidate);
+        }
+      }
+      if (collectedSet.size >= 3) break;
+    }
+  }
 
-  registerAniListAliases([series.id, series.slug, series.title], collected);
+  // Also fetch TMDB alternative titles (captures English/Romaji/Japanese titles when TMDB main title is French)
+  if (TMDB_API_KEY && series.tmdbId) {
+    try {
+      const altUrl = `https://api.themoviedb.org/3/tv/${series.tmdbId}/alternative_titles?api_key=${encodeURIComponent(TMDB_API_KEY)}`;
+      const altRes = await fetchWithTimeout(altUrl, {}, 3500);
+      if (altRes.ok) {
+        const altJson = (await altRes.json()) as { results?: Array<{ title?: unknown }> };
+        for (const row of altJson.results || []) {
+          if (typeof row?.title === 'string') {
+            const t = row.title.trim();
+            if (t.length >= 2 && (hasLatinLetters(t) || hasJapaneseChars(t))) {
+              collectedSet.add(t);
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-critical metadata enrichment
+    }
+  }
+
+  const collected = Array.from(collectedSet).slice(0, 12);
+
+  registerAniListAliases(
+    [series.id, series.slug, series.title, series.originalTitle],
+    collected
+  );
   if (collected.length === 0) {
     aniListAliasesCache.set(cacheKey, {
       expiresAt: Date.now() + 6 * 60 * 60 * 1000,
@@ -1786,13 +1891,8 @@ async function getSyncedCatalog(
     const sourceIndexed = await fetchSourceCatalogIndex().catch(() => []);
     const newStubs: AnimeSeries[] = [];
     for (const srcItem of sourceIndexed) {
-      const existing = list.find(
-        (item) =>
-          item.slug === srcItem.baseSlug ||
-          item.id === srcItem.baseSlug ||
-          normalizeSearchText(item.title) === normalizeSearchText(srcItem.title) ||
-          (item.originalTitle &&
-            normalizeSearchText(item.originalTitle) === normalizeSearchText(srcItem.title))
+      const existing = list.find((item) =>
+        doesSeriesMatchTitleOrSlug(item, srcItem.baseSlug, srcItem.title)
       );
       if (existing) {
         if (srcItem.vfPath && !existing.vfPath) existing.vfPath = srcItem.vfPath;
@@ -1891,13 +1991,8 @@ async function getSyncedCatalog(
       const toEnrich: AnimeSeries[] = [];
 
       for (const live of mergedLive) {
-        const existing = list.find(
-          (item) =>
-            item.slug === live.baseSlug ||
-            item.id === live.baseSlug ||
-            normalizeSearchText(item.title) === normalizeSearchText(live.title) ||
-            (item.originalTitle &&
-              normalizeSearchText(item.originalTitle) === normalizeSearchText(live.title))
+        const existing = list.find((item) =>
+          doesSeriesMatchTitleOrSlug(item, live.baseSlug, live.title)
         );
         if (existing) {
           if (origin === 'source1') {
@@ -2166,12 +2261,13 @@ async function fetchSeriesEpisodesFromSource1(
     return cached;
   }
 
+  const seriesWithAliases = withKnownAliases(series);
   const candidatePaths: string[] = [];
   const primaryPath = lang === 'VF' ? series.vfPath : series.vostfrPath;
   if (primaryPath && primaryPath.startsWith('/')) {
     candidatePaths.push(primaryPath.endsWith('/') ? primaryPath : `${primaryPath}/`);
   }
-  for (const slugCand of buildSlugCandidates(series)) {
+  for (const slugCand of buildSlugCandidates(seriesWithAliases)) {
     if (seasonNumber > 1 && !slugCand.endsWith(`-${seasonNumber}`) && !slugCand.includes(`saison-${seasonNumber}`)) {
       const sSuffix = lang === 'VF' ? '-vf' : '';
       candidatePaths.push(`/anime/${slugCand}-saison-${seasonNumber}${sSuffix}/`);
@@ -2279,13 +2375,13 @@ async function fetchSeriesEpisodesFromSource1(
     return null;
   };
 
-  for (const basePath of candidatePaths.slice(0, 8)) {
+  for (const basePath of candidatePaths.slice(0, 12)) {
     const hit = await trySeriesPagePath(basePath);
     if (hit) return hit;
   }
 
   // Fallback: live multi-variant search on Source 1 when direct slug probing misses
-  for (const q of buildSearchQueryVariants(series).slice(0, 3)) {
+  for (const q of buildSearchQueryVariants(seriesWithAliases).slice(0, 5)) {
     const searchRes = await fetchLiveSource1Search(q, s1Base).catch(() => ({
       entries: [] as RawMadaraEntry[],
       asidsTried: [] as string[],
@@ -2307,7 +2403,7 @@ async function fetchSeriesEpisodesFromSource1(
     }
     if (searchRes.transientError) transientError = true;
     if (searchRes.entries.length > 0) {
-      const bestRaw = findBestCatalogMatch(searchRes.entries, series, { minScore: 25 });
+      const bestRaw = findBestCatalogMatch(searchRes.entries, seriesWithAliases, { minScore: 25 });
       if (bestRaw) {
         const merged = mergeVfVostfrSeries(searchRes.entries);
         const matched =
@@ -3389,7 +3485,7 @@ function buildSource2CandidatePages(
     }
   }
 
-  for (const cand of buildSlugCandidates(series).slice(0, 4)) {
+  for (const cand of buildSlugCandidates(withKnownAliases(series)).slice(0, 8)) {
     add(`${s2Base}/catalogue/${cand}/saison${safeSeason}/${suffix}/`);
     add(`${s2Base}/catalogue/${cand}/saison-${safeSeason}/${suffix}/`);
     if (safeSeason === 1) {
@@ -3583,8 +3679,9 @@ async function fetchSeriesEpisodesFromSource2(
     }
   }
 
+  const seriesWithAliases = withKnownAliases(series);
   // Fallback: inspect `/catalogue/<slug>/` root page to discover season links
-  for (const cand of buildSlugCandidates(series).slice(0, 4)) {
+  for (const cand of buildSlugCandidates(seriesWithAliases).slice(0, 8)) {
     const rootUrl = `${s2Base}/catalogue/${cand}/`;
     try {
       const hit = await loadRootUrl(rootUrl);
@@ -3610,8 +3707,8 @@ async function fetchSeriesEpisodesFromSource2(
     }
   }
 
-  // Fallback: live search on Source 2 using Latin/Romaji variants
-  for (const q of buildSearchQueryVariants(series).slice(0, 3)) {
+  // Fallback: live search on Source 2 using Latin/Romaji/Japanese variants
+  for (const q of buildSearchQueryVariants(seriesWithAliases).slice(0, 5)) {
     const searchRes = await fetchLiveSource2Search(
       q,
       s2Base,
@@ -3628,7 +3725,7 @@ async function fetchSeriesEpisodesFromSource2(
     }
     if (searchRes.transientError) transientError = true;
     if (searchRes.entries.length > 0) {
-      const bestRaw = findBestCatalogMatch(searchRes.entries, series, { minScore: 25 });
+      const bestRaw = findBestCatalogMatch(searchRes.entries, seriesWithAliases, { minScore: 25 });
       if (bestRaw?.path) {
         const foundUrl = bestRaw.path.startsWith('http')
           ? bestRaw.path
@@ -4072,7 +4169,7 @@ const mergedHostsCache = new Map<
 >();
 
 function hydrateSeriesPathsFromMemory(series: AnimeSeries): void {
-  const ov = memoryStore.getOverride(series.id);
+  const ov = findMatchingOverrideForSeries(series, memoryStore.getOverrides());
   if (ov) {
     if (ov.source1VfPath) series.vfPath = ov.source1VfPath;
     if (ov.source1VostfrPath) series.vostfrPath = ov.source1VostfrPath;
@@ -4199,13 +4296,14 @@ async function fetchSeriesEpisodesFromSource3(
       addCand(p.startsWith('http') ? p : `${s3Base}${p.startsWith('/') ? '' : '/'}${p}`);
     }
   }
-  for (const cand of buildSlugCandidates(series).slice(0, 5)) {
+  const seriesWithAliases = withKnownAliases(series);
+  for (const cand of buildSlugCandidates(seriesWithAliases).slice(0, 8)) {
     addCand(`${s3Base}/anime/${cand}/`);
     addCand(`${s3Base}/anime/${cand}-${lang === 'VF' ? 'vf' : 'vostfr'}/`);
     addCand(`${s3Base}/animes/${cand}/`);
   }
 
-  for (const candUrl of candidateUrls.slice(0, 8)) {
+  for (const candUrl of candidateUrls.slice(0, 12)) {
     try {
       const hit = await tryAnimePage(candUrl);
       if (hit?.antiBotBlocked) {
@@ -4222,8 +4320,8 @@ async function fetchSeriesEpisodesFromSource3(
     }
   }
 
-  // Fallback: Coflix live search (`mdtheme_live_search` / `/recherche/?s=`) with Latin/Romaji variants
-  for (const q of buildSearchQueryVariants(series).slice(0, 3)) {
+  // Fallback: Coflix live search (`mdtheme_live_search` / `/recherche/?s=`) with Latin/Romaji/Japanese variants
+  for (const q of buildSearchQueryVariants(seriesWithAliases).slice(0, 5)) {
     const searchRes = await fetchLiveSource3Search(q, s3Base, botSeed).catch(() => ({
       entries: [] as RawMadaraEntry[],
       antiBotBlocked: false,
@@ -4243,7 +4341,7 @@ async function fetchSeriesEpisodesFromSource3(
     }
     if (searchRes.transientError) transientError = true;
     if (searchRes.entries.length > 0) {
-      const best = findBestCatalogMatch(searchRes.entries, series, { minScore: 25 });
+      const best = findBestCatalogMatch(searchRes.entries, seriesWithAliases, { minScore: 25 });
       if (best?.path) {
         const foundUrl = best.path.startsWith('http')
           ? best.path
@@ -5823,7 +5921,7 @@ async function discoverSeriesEpisodesAndPaths(
 }> {
   const forceRefresh = Boolean(options.forceRefresh);
   const checkedBy = options.checkedBy || 'user';
-  const adminOverride = memoryStore.getOverride(series.id);
+  const adminOverride = findMatchingOverrideForSeries(series, memoryStore.getOverrides());
   hydrateSeriesPathsFromMemory(series);
   const activeSlots = getDeduplicatedActiveSlots();
 
@@ -6247,8 +6345,11 @@ async function discoverSeriesEpisodesAndPaths(
 
   if (needS1Search || needS2Search || needS3Search) {
     const aniAliases = await lookupAnimeTitleAliases(series).catch(() => []);
-    const targetWithAliases = { ...series, aliases: aniAliases };
-    const searchQueries = buildSearchQueryVariants(targetWithAliases).slice(0, 6);
+    const targetWithAliases = {
+      ...series,
+      aliases: Array.from(new Set([...getKnownAliasesForSeries(series), ...aniAliases])),
+    };
+    const searchQueries = buildSearchQueryVariants(targetWithAliases).slice(0, 10);
 
     let foundNewS1Path = false;
     let foundNewS2Path = false;
@@ -6569,14 +6670,29 @@ async function startServer(): Promise<void> {
       }
       if (q) {
         const lower = normalizeSearchText(q);
-        items = items.filter(
-          (item) =>
-            liveMatchedIds.has(item.id) ||
-            normalizeSearchText(item.title).includes(lower) ||
-            normalizeSearchText(item.slug).includes(lower) ||
-            normalizeSearchText(item.originalTitle || '').includes(lower) ||
-            item.genres.some((g) => normalizeSearchText(g).includes(lower))
-        );
+        const compactQ = compactSearchKey(q);
+        items = items.filter((item) => {
+          if (liveMatchedIds.has(item.id)) return true;
+          if (normalizeSearchText(item.title).includes(lower)) return true;
+          if (normalizeSearchText(item.slug).includes(lower)) return true;
+          if (normalizeSearchText(item.originalTitle || '').includes(lower)) return true;
+          if (compactQ.length >= 3) {
+            if (compactSearchKey(item.title).includes(compactQ)) return true;
+            if (compactSearchKey(item.originalTitle || '').includes(compactQ)) return true;
+            if (
+              getKnownAliasesForSeries(item).some((a) => compactSearchKey(a).includes(compactQ))
+            ) {
+              return true;
+            }
+          }
+          if (
+            (item.originalTitle && item.originalTitle.includes(q.trim())) ||
+            getKnownAliasesForSeries(item).some((a) => a.toLowerCase().includes(q.trim().toLowerCase()))
+          ) {
+            return true;
+          }
+          return item.genres.some((g) => normalizeSearchText(g).includes(lower));
+        });
       }
 
       if (sort === 'rating') {
@@ -6605,6 +6721,7 @@ async function startServer(): Promise<void> {
           }
         }
       }
+      const allOverrides = memoryStore.getOverrides();
       const annotatedItems = items.map((item) => {
         const avail = memoryStore.getAvailability(item.id, undefined, dynamicFingerprint);
         const preferredLangForItem: LanguageMode =
@@ -6619,22 +6736,23 @@ async function startServer(): Promise<void> {
           1
         );
 
-        const ov = memoryStore.getOverride(item.id);
-        const hasAdminCoverage = Boolean(
-          ov &&
-            (ov.vfEpisodes.length > 0 ||
-              ov.vostfrEpisodes.length > 0 ||
-              (ov.manualSeasons && ov.manualSeasons.length > 0) ||
-              ov.source1VfPath ||
-              ov.source1VostfrPath ||
-              ov.source2VfPath ||
-              ov.source2VostfrPath ||
-              ov.source3VfPath ||
-              ov.source3VostfrPath)
-        );
-        const hasStoredCoverage = storedAnimeIds.has(item.id.trim().toLowerCase());
+        const ov = findMatchingOverrideForSeries(item, allOverrides);
+        const hasAdminCoverage = hasAnyOverrideCoverage(ov);
+        const lookupKeys = [
+          item.id.trim().toLowerCase(),
+          item.slug.trim().toLowerCase(),
+          slugifyAnimeId(item.title),
+          ...(item.seasons?.map((s) => s.slug.trim().toLowerCase()) || []),
+        ].filter(Boolean);
+        const hasStoredCoverage = lookupKeys.some((k) => storedAnimeIds.has(k));
 
-        if (avail && !avail.available && !hasAdminCoverage && !hasStoredCoverage) {
+        if (
+          avail &&
+          !avail.available &&
+          !hasAdminCoverage &&
+          !hasStoredCoverage &&
+          item.isAvailable !== true
+        ) {
           return {
             ...item,
             isAvailable: false,
@@ -6647,26 +6765,29 @@ async function startServer(): Promise<void> {
             rememberedPlayerLabel,
           };
         }
+        if (hasAdminCoverage || hasStoredCoverage) {
+          return {
+            ...item,
+            isAvailable: true,
+            availabilityMessage: undefined,
+            hasVf: (avail?.vfEpisodesCount || 0) > 0 || item.hasVf,
+            hasVostfr: (avail?.vostfrEpisodesCount || 0) > 0 || item.hasVostfr,
+            vfEpisodesCount: Math.max(avail?.vfEpisodesCount || 0, item.vfEpisodesCount),
+            vostfrEpisodesCount: Math.max(avail?.vostfrEpisodesCount || 0, item.vostfrEpisodesCount),
+            seasonsCount: Math.max(avail?.seasonsCount || 1, item.seasonsCount || 1),
+            rememberedPlayerLabel,
+          };
+        }
         if (avail && avail.available) {
           return {
             ...item,
             isAvailable: true,
+            availabilityMessage: undefined,
             hasVf: avail.vfEpisodesCount > 0 || item.hasVf,
             hasVostfr: avail.vostfrEpisodesCount > 0 || item.hasVostfr,
-            vfEpisodesCount: hasAdminCoverage
-              ? Math.max(avail.vfEpisodesCount, item.vfEpisodesCount)
-              : avail.vfEpisodesCount || item.vfEpisodesCount,
-            vostfrEpisodesCount: hasAdminCoverage
-              ? Math.max(avail.vostfrEpisodesCount, item.vostfrEpisodesCount)
-              : avail.vostfrEpisodesCount || item.vostfrEpisodesCount,
+            vfEpisodesCount: avail.vfEpisodesCount || item.vfEpisodesCount,
+            vostfrEpisodesCount: avail.vostfrEpisodesCount || item.vostfrEpisodesCount,
             seasonsCount: Math.max(avail.seasonsCount || 1, item.seasonsCount || 1),
-            rememberedPlayerLabel,
-          };
-        }
-        if (hasStoredCoverage) {
-          return {
-            ...item,
-            isAvailable: true,
             rememberedPlayerLabel,
           };
         }
@@ -6704,7 +6825,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const adminOverride = memoryStore.getOverride(series.id);
+      const adminOverride = findMatchingOverrideForSeries(series, memoryStore.getOverrides());
       const hasSourceBindings = Boolean(
         adminOverride &&
           (adminOverride.source1VfPath ||
@@ -9026,7 +9147,20 @@ async function startServer(): Promise<void> {
     }
     clearSeriesEpisodeCachesForAnime(animeId);
     invalidateEpisodeResolveCache(animeId);
-    dynamicSeriesCache.delete(animeId);
+    const titleSlug = slugifyAnimeId(title);
+    if (titleSlug && titleSlug !== animeId) {
+      clearSeriesEpisodeCachesForAnime(titleSlug);
+      invalidateEpisodeResolveCache(titleSlug);
+    }
+    for (const [dynKey, dynSeries] of Array.from(dynamicSeriesCache.entries())) {
+      if (
+        dynKey.toLowerCase() === animeId ||
+        dynSeries.slug.toLowerCase() === animeId ||
+        (titleSlug && slugifyAnimeId(dynSeries.title) === titleSlug)
+      ) {
+        dynamicSeriesCache.delete(dynKey);
+      }
+    }
     catalogCache = null;
     res.json({ ok: true, override: saved });
   });
@@ -9040,7 +9174,11 @@ async function startServer(): Promise<void> {
     }
     clearSeriesEpisodeCachesForAnime(animeId);
     invalidateEpisodeResolveCache(animeId);
-    dynamicSeriesCache.delete(animeId);
+    for (const [dynKey, dynSeries] of Array.from(dynamicSeriesCache.entries())) {
+      if (dynKey.toLowerCase() === animeId || dynSeries.slug.toLowerCase() === animeId) {
+        dynamicSeriesCache.delete(dynKey);
+      }
+    }
     catalogCache = null;
     res.json({ ok: true });
   });
@@ -9727,6 +9865,8 @@ async function startServer(): Promise<void> {
     const syncResult = await memoryStore.syncWithSupabase();
     const syncedAd = memoryStore.getStoredAdConfig();
     if (syncedAd) adConfig = syncedAd;
+    clearAllSeriesAndStreamCaches();
+    dynamicSeriesCache.clear();
     res.json(syncResult);
   });
 
@@ -9751,6 +9891,8 @@ async function startServer(): Promise<void> {
       res.status(400).json({ ok: false, error: 'Format JSON invalide ou corrompu.' });
       return;
     }
+    clearAllSeriesAndStreamCaches();
+    dynamicSeriesCache.clear();
     res.json({ ok: true, summary: memoryStore.getSummary(), supabase: memoryStore.getSupabaseStatus() });
   });
 

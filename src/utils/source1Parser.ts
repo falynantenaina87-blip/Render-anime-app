@@ -1738,6 +1738,135 @@ export function mapAniListMediaToSeries(
   };
 }
 
+export function hasJapaneseChars(value?: string): boolean {
+  return Boolean(value && /[\u3040-\u30ff\u4e00-\u9faf\uFF66-\uFF9F]/.test(value));
+}
+
+/**
+ * Strips Japanese brackets, trailing language/quality tags, and normalizes punctuation
+ * (`×` -> `x`, `n°`/`No.` -> `no`) for resilient cross-source title comparison.
+ */
+function stripTitleDecorations(raw: string): string {
+  return raw
+    .replace(/[’`]/g, "'")
+    .replace(/[【】「」『』\[\]]/g, ' ')
+    .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2}|vf|vostfr)\)/gi, ' ')
+    .replace(/\[(?:vf|vostfr|hd|4k)\]/gi, ' ')
+    .replace(/×/g, 'x')
+    .replace(/\bn°\s*/gi, 'no ')
+    .replace(/\bno\.\s*/gi, 'no ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Produces a zero-space alphanumeric key (`[a-z0-9]` only) so spacing differences
+ * like "DanDaDan" vs "Dan Da Dan", "Dr. Stone" vs "Dr Stone", "Re:Zero" vs "Re Zero",
+ * and "Kaiju No. 8" vs "Kaiju No 8" collapse to an identical comparison key.
+ */
+export function compactSearchKey(input: string): string {
+  const clean = stripTitleDecorations(input)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return clean.replace(/[^a-z0-9]/g, '');
+}
+
+function foldRomajiVowels(compactKey: string): string {
+  return compactKey
+    .replace(/uu+/g, 'u')
+    .replace(/ou+/g, 'o')
+    .replace(/oo+/g, 'o');
+}
+
+function normalizeJapaneseForMatch(input: string): string {
+  return input
+    .replace(/[【】「」『』（）()［］\[\]\s　・･：:！!？?～〜\-—–]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Expands spacing, CamelCase, punctuation, and Romaji variations of a Latin anime title
+ * so sources indexing "Dandadan" match TMDB "Dan Da Dan" (and vice versa).
+ */
+export function expandSpacingAndPunctuationVariants(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (val: string) => {
+    const clean = val.replace(/\s+/g, ' ').trim();
+    if (clean.length < 2) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  };
+
+  const base = raw
+    .replace(/[’`]/g, "'")
+    .replace(/[【】「」『』]/g, ' ')
+    .replace(/\[(?:vf|vostfr|hd|4k)\]/gi, ' ')
+    .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2}|vf|vostfr)\)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!base) return out;
+
+  add(base);
+
+  // CamelCase split: "DanDaDan" -> "Dan Da Dan", "KonoSuba" -> "Kono Suba"
+  const camelSplit = base.replace(/([a-z\u00e0-\u00ff])([A-Z\u00c0-\u00dd])/g, '$1 $2');
+  add(camelSplit);
+
+  // Symbol normalization: "Spy × Family" -> "Spy x Family" AND "Spy Family"; "Kaiju n°8" -> "Kaiju No 8" AND "Kaiju 8"
+  const xAsX = base.replace(/×/g, ' x ').replace(/\bn°\s*/gi, 'No ').replace(/\bno\.\s*/gi, 'No ');
+  const xAsSpace = base
+    .replace(/×/g, ' ')
+    .replace(/\bn°\s*/gi, ' ')
+    .replace(/\bno\.\s*/gi, ' ')
+    .replace(/\bno\s+(\d+)\b/gi, '$1');
+  add(xAsX);
+  add(xAsSpace);
+
+  // Punctuation -> spaces ("Dr. Stone" -> "Dr Stone", "Re:Zero" -> "Re Zero", "One-Punch Man" -> "One Punch Man")
+  const punctToSpace = xAsX.replace(/[-.:;!?/\\'"~]+/g, ' ');
+  add(punctToSpace);
+
+  // Hyphen/colon/dot collapsed without spaces ("Re:Zero" -> "ReZero", "Dr. Stone" -> "DrStone", "One-Punch" -> "OnePunch")
+  const punctCollapsed = xAsX.replace(/\b([A-Za-z0-9]{1,5})[-.:']([A-Za-z0-9]{2,})/g, '$1$2');
+  add(punctCollapsed);
+  add(base.replace(/([A-Za-z0-9]+)\.\s+([A-Za-z0-9]+)/g, '$1$2'));
+
+  // Space-collapsed form for short titles (2..4 words like "Dan Da Dan" -> "Dandadan", "Kono Suba" -> "Konosuba")
+  const asciiWords = punctToSpace
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/\s+/)
+    .filter((w) => w.length >= 1);
+  if (asciiWords.length >= 2 && asciiWords.length <= 4) {
+    const hasShortSyllable = asciiWords.some((w) => w.length <= 3);
+    const totalLen = asciiWords.join('').length;
+    if (hasShortSyllable && totalLen >= 5 && totalLen <= 22) {
+      add(asciiWords.join(''));
+    }
+    // Pairwise adjacent merge for 2-3 word titles (e.g. "Re Zero Kara" -> "ReZero Kara")
+    if (asciiWords.length >= 3 && asciiWords[0].length <= 3) {
+      add(`${asciiWords[0]}${asciiWords[1]} ${asciiWords.slice(2).join(' ')}`);
+    }
+  }
+
+  // Doubled-vowel Romaji relaxation ("Haikyuu" -> "Haikyu", "Sousou no Frieren" -> "Soso no Frieren")
+  if (/(?:uu|ou|oo)/i.test(punctToSpace)) {
+    add(
+      punctToSpace
+        .replace(/uu/gi, 'u')
+        .replace(/ou/gi, 'o')
+        .replace(/oo/gi, 'o')
+    );
+  }
+
+  return out;
+}
+
 /**
  * Generates deduplicated slug candidates from slug, display title, original/romaji title, and aliases.
  */
@@ -1748,23 +1877,32 @@ export function buildSlugCandidates(series: {
   aliases?: string[];
 }): string[] {
   const seen = new Set<string>();
+  const addSlug = (rawSlug: string) => {
+    const clean = rawSlug.replace(/-(?:vf|vostfr)$/, '').replace(/^-+|-+$/g, '');
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+    }
+    const noArticle = clean.replace(/^(?:l|le|la|les|the)-/, '');
+    if (noArticle && noArticle.length >= 3 && !seen.has(noArticle)) {
+      seen.add(noArticle);
+    }
+  };
+
   const add = (raw?: string) => {
     if (!raw || !hasLatinLetters(raw)) return;
-    const normalized = raw.replace(/[’`]/g, "'");
-    const stripQual = normalized
-      .replace(/\[(?:vf|vostfr|hd|4k)\]/gi, '')
-      .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2})\)/gi, '')
-      .trim();
-
-    for (const candidateRaw of [stripQual, stripQual.replace(/'/g, '-'), stripQual.replace(/'/g, '')]) {
-      const clean = slugifyAnimeTitle(candidateRaw).replace(/-(?:vf|vostfr)$/, '');
-      if (clean && !seen.has(clean)) {
-        seen.add(clean);
+    const expanded = expandSpacingAndPunctuationVariants(raw);
+    for (const form of expanded) {
+      for (const candidateRaw of [form, form.replace(/'/g, '-'), form.replace(/'/g, '')]) {
+        const clean = slugifyAnimeTitle(candidateRaw);
+        if (clean) addSlug(clean);
+        if (/(?:uu|ou|oo)/.test(clean)) {
+          addSlug(clean.replace(/uu+/g, 'u').replace(/ou+/g, 'o').replace(/oo+/g, 'o'));
+        }
       }
-      const noArticle = clean.replace(/^(?:l|le|la|les|the)-/, '');
-      if (noArticle && noArticle.length >= 3 && !seen.has(noArticle)) {
-        seen.add(noArticle);
-      }
+    }
+    const compact = compactSearchKey(raw);
+    if (compact.length >= 4 && compact.length <= 28) {
+      addSlug(compact);
     }
   };
 
@@ -1793,8 +1931,8 @@ export function buildSlugCandidates(series: {
 }
 
 /**
- * Builds ordered, Latin-safe search queries for streaming sources (skipping pure Kanji/Kana
- * strings that return 0 results on French/international streaming catalogs).
+ * Builds ordered search queries for streaming sources, covering Latin/Romaji spacing & punctuation
+ * permutations as well as trailing native Japanese titles (`originalTitle` / Kanji/Kana aliases).
  */
 export function buildSearchQueryVariants(series: {
   slug?: string;
@@ -1804,13 +1942,16 @@ export function buildSearchQueryVariants(series: {
 }): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
+  const japaneseFallbacks: string[] = [];
+  const seenJapanese = new Set<string>();
 
-  const push = (raw?: string) => {
+  const pushLatin = (raw?: string) => {
     if (!raw) return;
     const cleaned = raw
       .replace(/[’`]/g, "'")
+      .replace(/[【】「」『』]/g, ' ')
       .replace(/\[(?:vf|vostfr|hd|4k)\]/gi, ' ')
-      .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2})\)/gi, ' ')
+      .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2}|vf|vostfr)\)/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (cleaned.length < 2 || !hasLatinLetters(cleaned)) return;
@@ -1820,37 +1961,68 @@ export function buildSearchQueryVariants(series: {
     out.push(cleaned);
   };
 
-  // 1. Primary Latin title & Romaji/English aliases
-  push(series.title);
-  if (series.originalTitle && hasLatinLetters(series.originalTitle)) {
-    push(series.originalTitle);
-  }
-  for (const alias of series.aliases || []) {
-    push(alias);
+  const pushJapanese = (raw?: string) => {
+    if (!raw || !hasJapaneseChars(raw)) return;
+    const cleaned = raw
+      .replace(/[【】「」『』\[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length < 2) return;
+    const norm = normalizeJapaneseForMatch(cleaned);
+    if (!norm || seenJapanese.has(norm)) return;
+    seenJapanese.add(norm);
+    japaneseFallbacks.push(cleaned);
+  };
+
+  // 1. Primary Latin title & Romaji/English aliases (plus spacing & punctuation variants)
+  const rawInputs = [series.title, series.originalTitle, ...(series.aliases || [])];
+  for (const raw of rawInputs) {
+    if (!raw) continue;
+    if (hasJapaneseChars(raw)) pushJapanese(raw);
+    if (hasLatinLetters(raw)) pushLatin(raw);
   }
 
-  // 2. Subtitle splits (both before ":" and meaningful after ":")
-  for (const text of [series.title, series.originalTitle, ...(series.aliases || [])]) {
-    if (!text || !hasLatinLetters(text)) continue;
+  for (const raw of rawInputs) {
+    if (!raw || !hasLatinLetters(raw)) continue;
+    for (const variant of expandSpacingAndPunctuationVariants(raw)) {
+      pushLatin(variant);
+    }
+  }
+
+  // 2. Subtitle splits (both before ":" and meaningful after ":"), season/article removal
+  for (const text of rawInputs) {
+    if (!text) continue;
+    if (hasJapaneseChars(text)) {
+      const jpParts = text.split(/\s*[:：–—]\s*|\s+-\s+/);
+      if (jpParts.length > 1) {
+        for (const p of jpParts) pushJapanese(p);
+      }
+    }
+    if (!hasLatinLetters(text)) continue;
+
     const parts = text.split(/\s*[:–—]\s*|\s+-\s+/);
     if (parts.length > 1) {
       for (const part of parts) {
-        if (part.trim().length >= 3) push(part.trim());
+        if (part.trim().length >= 3) {
+          for (const variant of expandSpacingAndPunctuationVariants(part.trim())) {
+            pushLatin(variant);
+          }
+        }
       }
     }
     const noSeason = text
       .replace(/\b(?:saison|season|part|partie|cour)\s*\d+\b/gi, ' ')
       .trim();
-    if (noSeason.length >= 3) push(noSeason);
+    if (noSeason.length >= 3) pushLatin(noSeason);
 
     const noArticle = noSeason.replace(/^(?:l'|le\s+|la\s+|les\s+|the\s+)/i, '').trim();
-    if (noArticle.length >= 3) push(noArticle);
+    if (noArticle.length >= 3) pushLatin(noArticle);
 
     const asciiClean = normalizeSearchText(noArticle)
       .replace(/[^a-z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    if (asciiClean.length >= 3) push(asciiClean);
+    if (asciiClean.length >= 3) pushLatin(asciiClean);
   }
 
   // 3. Compact core prefix (first 3 significant words) & slug fallback
@@ -1859,17 +2031,23 @@ export function buildSearchQueryVariants(series: {
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 2);
   if (baseWords.length >= 4) {
-    push(baseWords.slice(0, 3).join(' '));
+    pushLatin(baseWords.slice(0, 3).join(' '));
   }
   if (series.slug) {
-    push(series.slug.replace(/-/g, ' '));
+    pushLatin(series.slug.replace(/-/g, ' '));
+  }
+
+  // 4. Native Japanese titles as fallbacks after Latin/Romaji variants
+  for (const jp of japaneseFallbacks) {
+    out.push(jp);
   }
 
   return out;
 }
 
 /**
- * Picks the best matching search result entry for a series by comparing slug & title similarity.
+ * Picks the best matching search result entry for a series by comparing slug, compact spacing-free
+ * alphanumeric keys, Japanese Kanji/Kana titles, Romaji vowel relaxations, and word overlap.
  */
 export function findBestCatalogMatch(
   entries: RawMadaraEntry[],
@@ -1878,34 +2056,110 @@ export function findBestCatalogMatch(
 ): RawMadaraEntry | null {
   if (entries.length === 0) return null;
   const candidateSlugs = new Set(buildSlugCandidates(series));
-  const rawTargets = [series.title, series.originalTitle, ...(series.aliases || [])]
-    .filter((v): v is string => Boolean(v && hasLatinLetters(v)));
+  const rawAll = [series.title, series.originalTitle, ...(series.aliases || [])].filter(
+    (v): v is string => Boolean(v && v.trim().length >= 2)
+  );
+  const rawTargets = rawAll.filter((v) => hasLatinLetters(v));
+  const targetJapaneseTexts = Array.from(
+    new Set(
+      rawAll
+        .filter((v) => hasJapaneseChars(v))
+        .flatMap((v) => {
+          const full = normalizeJapaneseForMatch(v);
+          const parts = v.split(/\s*[:：–—]\s*|\s+-\s+/).map(normalizeJapaneseForMatch);
+          return [full, ...parts].filter((s) => s.length >= 2);
+        })
+    )
+  );
+
   const targetTitles = Array.from(
     new Set(
       rawTargets.flatMap((v) => {
-        const cleaned = normalizeSearchText(cleanAnimeTitle(v.replace(/[’`]/g, "'")));
-        const noArticle = cleaned.replace(/^(?:l'|l\s+|le\s+|la\s+|les\s+|the\s+)/, '').trim();
-        const parts = v.split(/\s*[:–—]\s*|\s+-\s+/).map((p) => normalizeSearchText(cleanAnimeTitle(p)));
-        return [cleaned, noArticle, ...parts].filter((t) => t.length >= 2);
+        const variants = expandSpacingAndPunctuationVariants(v);
+        const expanded: string[] = [];
+        for (const form of variants) {
+          const cleaned = normalizeSearchText(cleanAnimeTitle(form));
+          const noArticle = cleaned.replace(/^(?:l'|l\s+|le\s+|la\s+|les\s+|the\s+)/, '').trim();
+          const parts = form
+            .split(/\s*[:–—]\s*|\s+-\s+/)
+            .map((p) => normalizeSearchText(cleanAnimeTitle(p)));
+          expanded.push(cleaned, noArticle, ...parts);
+        }
+        return expanded.filter((t) => t.length >= 2);
       })
     )
   );
 
+  const targetCompactKeys = Array.from(
+    new Set(
+      [series.slug, ...rawTargets, ...targetTitles]
+        .map((s) => compactSearchKey(s))
+        .filter((k) => k.length >= 3)
+    )
+  );
+  const targetVowelFoldedKeys = Array.from(
+    new Set(targetCompactKeys.map(foldRomajiVowels))
+  );
+
+  const romanNumeralMap: Record<string, string> = {
+    ii: '2',
+    iii: '3',
+    iv: '4',
+    v: '5',
+    vi: '6',
+  };
   const tokenize = (s: string) =>
-    normalizeSearchText(s)
+    normalizeSearchText(stripTitleDecorations(s))
       .split(/[^a-z0-9]+/)
-      .filter((w) => w.length >= 2);
+      .map((w) => romanNumeralMap[w] || w)
+      .filter((w) => w.length >= 1 && (w.length >= 2 || /^\d+$/.test(w)));
 
   let best: RawMadaraEntry | null = null;
   let bestScore = -1;
 
   for (const entry of entries) {
     const { baseSlug } = normalizeSourceSlug(entry.slug);
-    const entryTitle = normalizeSearchText(cleanAnimeTitle(entry.title.replace(/[’`]/g, "'")));
+    const cleanedEntryRaw = cleanAnimeTitle(stripTitleDecorations(entry.title));
+    const entryTitle = normalizeSearchText(cleanedEntryRaw);
     const entryNoArticle = entryTitle.replace(/^(?:l'|l\s+|le\s+|la\s+|les\s+|the\s+)/, '').trim();
+    const entryCompact = compactSearchKey(cleanedEntryRaw || entry.slug);
+    const entrySlugCompact = compactSearchKey(baseSlug);
+    const entryVowelCompact = foldRomajiVowels(entryCompact);
+    const entryJapanese = hasJapaneseChars(entry.title)
+      ? normalizeJapaneseForMatch(entry.title)
+      : '';
+
     let score = 0;
 
     if (candidateSlugs.has(baseSlug)) score += 100;
+    if (
+      (entrySlugCompact && targetCompactKeys.includes(entrySlugCompact)) ||
+      (entryCompact && targetCompactKeys.includes(entryCompact))
+    ) {
+      score = Math.max(score, 95);
+    } else if (entryVowelCompact && targetVowelFoldedKeys.includes(entryVowelCompact)) {
+      score = Math.max(score, 85);
+    } else if (
+      entryCompact.length >= 5 &&
+      targetCompactKeys.some(
+        (tk) => tk.length >= 5 && (entryCompact.includes(tk) || tk.includes(entryCompact))
+      )
+    ) {
+      score = Math.max(score, 55);
+    }
+
+    if (entryJapanese && targetJapaneseTexts.length > 0) {
+      if (targetJapaneseTexts.includes(entryJapanese)) {
+        score = Math.max(score, 95);
+      } else if (
+        targetJapaneseTexts.some(
+          (jp) => jp.length >= 2 && (entryJapanese.includes(jp) || jp.includes(entryJapanese))
+        )
+      ) {
+        score = Math.max(score, 70);
+      }
+    }
+
     if (targetTitles.some((t) => t === entryTitle || t === entryNoArticle)) score += 90;
     if (
       targetTitles.some(
@@ -1920,7 +2174,7 @@ export function findBestCatalogMatch(
       score += 45;
     }
 
-    const entryWords = new Set(tokenize(entryTitle));
+    const entryWords = new Set(tokenize(cleanedEntryRaw));
     for (const target of targetTitles) {
       const targetWords = tokenize(target);
       if (targetWords.length === 0 || entryWords.size === 0) continue;

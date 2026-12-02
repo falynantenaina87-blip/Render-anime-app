@@ -177,6 +177,8 @@ export function AdminConsoleModal({
   const [ovS1VostfrPath, setOvS1VostfrPath] = useState('');
   const [ovS2VfPath, setOvS2VfPath] = useState('');
   const [ovS2VostfrPath, setOvS2VostfrPath] = useState('');
+  const [ovS3VfPath, setOvS3VfPath] = useState('');
+  const [ovS3VostfrPath, setOvS3VostfrPath] = useState('');
   const [ovCatalogFilter, setOvCatalogFilter] = useState('');
   const [probingKey, setProbingKey] = useState<string | null>(null);
   const [probeResultByKey, setProbeResultByKey] = useState<Record<string, string>>({});
@@ -447,6 +449,7 @@ export function AdminConsoleModal({
           type: 'success',
           text: `Sauvegarde restaurée avec succès ! (${data.summary?.totalEpisodesScanned || 0} épisodes scannés)`,
         });
+        onCatalogUpdated();
         await loadDashboard(adminToken);
       } else {
         setSupabaseFeedback({ type: 'error', text: data.error || 'Erreur de restauration' });
@@ -513,6 +516,8 @@ export function AdminConsoleModal({
     setOvS1VostfrPath(existingOv?.source1VostfrPath || '');
     setOvS2VfPath(existingOv?.source2VfPath || '');
     setOvS2VostfrPath(existingOv?.source2VostfrPath || '');
+    setOvS3VfPath(existingOv?.source3VfPath || '');
+    setOvS3VostfrPath(existingOv?.source3VostfrPath || '');
     setProbeResultByKey({});
   }
 
@@ -533,6 +538,8 @@ export function AdminConsoleModal({
     setOvS1VostfrPath(ov.source1VostfrPath || '');
     setOvS2VfPath(ov.source2VfPath || '');
     setOvS2VostfrPath(ov.source2VostfrPath || '');
+    setOvS3VfPath(ov.source3VfPath || '');
+    setOvS3VostfrPath(ov.source3VostfrPath || '');
     setProbeResultByKey({});
     setActiveTab('overrides');
   }
@@ -566,6 +573,8 @@ export function AdminConsoleModal({
       setOvS1VostfrPath(existingOv?.source1VostfrPath || '');
       setOvS2VfPath(existingOv?.source2VfPath || '');
       setOvS2VostfrPath(existingOv?.source2VostfrPath || '');
+      setOvS3VfPath(existingOv?.source3VfPath || '');
+      setOvS3VostfrPath(existingOv?.source3VostfrPath || '');
       setProbeResultByKey({});
     }
 
@@ -637,6 +646,90 @@ export function AdminConsoleModal({
     }
   }
 
+  function mergeEpisodeLinkLists(
+    existing: AdminEpisodeLink[],
+    incoming: AdminEpisodeLink[]
+  ): AdminEpisodeLink[] {
+    const map = new Map<string, AdminEpisodeLink>();
+    for (const item of existing) {
+      const sNum = clampSeasonNumber(item.seasonNumber);
+      map.set(`${sNum}:${item.episodeNumber}`, { ...item, seasonNumber: sNum });
+    }
+    for (const item of incoming) {
+      const sNum = clampSeasonNumber(item.seasonNumber);
+      map.set(`${sNum}:${item.episodeNumber}`, { ...item, seasonNumber: sNum });
+    }
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        clampSeasonNumber(a.seasonNumber) - clampSeasonNumber(b.seasonNumber) ||
+        a.episodeNumber - b.episodeNumber
+    );
+  }
+
+  function mergeManualSeasonsWithParsed(
+    prev: AdminSeasonOverride[],
+    parsed: AdminEpisodeLink[]
+  ): AdminSeasonOverride[] {
+    const importedSeasons = new Set(parsed.map((p) => clampSeasonNumber(p.seasonNumber)));
+    const existing = new Set(prev.map((m) => m.seasonNumber));
+    const next = [...prev];
+    for (const sNum of importedSeasons) {
+      if (!existing.has(sNum) && !catalogSeasonNumbers.has(sNum)) {
+        next.push({ seasonNumber: sNum, label: `Saison ${sNum}` });
+      }
+    }
+    return next.sort((a, b) => a.seasonNumber - b.seasonNumber);
+  }
+
+  async function persistOverrideState(params: {
+    targetId: string;
+    cleanTitle: string;
+    vfEpisodes: AdminEpisodeLink[];
+    vostfrEpisodes: AdminEpisodeLink[];
+    manualSeasons: AdminSeasonOverride[];
+  }): Promise<boolean> {
+    if (!adminToken) return false;
+    const genres = ovGenresText
+      .split(',')
+      .map((g) => g.trim())
+      .filter(Boolean);
+    const parsedYear = Number.parseInt(ovYear, 10);
+
+    const res = await fetch('/api/admin/overrides', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        animeId: params.targetId,
+        title: params.cleanTitle,
+        synopsis: ovSynopsis.trim() || undefined,
+        posterUrl: ovPosterUrl.trim() || undefined,
+        year: Number.isFinite(parsedYear) ? parsedYear : undefined,
+        genres: genres.length > 0 ? genres : undefined,
+        isCustomSeries: ovIsCustom,
+        source1VfPath: ovS1VfPath.trim() || undefined,
+        source1VostfrPath: ovS1VostfrPath.trim() || undefined,
+        source2VfPath: ovS2VfPath.trim() || undefined,
+        source2VostfrPath: ovS2VostfrPath.trim() || undefined,
+        source3VfPath: ovS3VfPath.trim() || undefined,
+        source3VostfrPath: ovS3VostfrPath.trim() || undefined,
+        manualSeasons: params.manualSeasons.length > 0 ? params.manualSeasons : undefined,
+        vfEpisodes: params.vfEpisodes,
+        vostfrEpisodes: params.vostfrEpisodes,
+      }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      onNotify(payload.error || 'Impossible d’enregistrer la surcharge.');
+      return false;
+    }
+    onCatalogUpdated();
+    await loadDashboard(adminToken);
+    return true;
+  }
+
   async function handleSaveOverride(e: FormEvent) {
     e.preventDefault();
     if (!adminToken) return;
@@ -647,45 +740,37 @@ export function AdminConsoleModal({
       return;
     }
 
+    let nextVfLinks = ovVfLinks;
+    let nextVostfrLinks = ovVostfrLinks;
+    let nextManualSeasons = ovManualSeasons;
+    const pendingBulk = bulkText.trim()
+      ? parseBulkEpisodeLines(bulkText, ovSelectedSeason)
+      : [];
+    if (pendingBulk.length > 0) {
+      if (bulkLang === 'VF') {
+        nextVfLinks = mergeEpisodeLinkLists(ovVfLinks, pendingBulk);
+        setOvVfLinks(nextVfLinks);
+      } else {
+        nextVostfrLinks = mergeEpisodeLinkLists(ovVostfrLinks, pendingBulk);
+        setOvVostfrLinks(nextVostfrLinks);
+      }
+      nextManualSeasons = mergeManualSeasonsWithParsed(ovManualSeasons, pendingBulk);
+      setOvManualSeasons(nextManualSeasons);
+      setBulkText('');
+    }
+
     setOvSaving(true);
     try {
-      const genres = ovGenresText
-        .split(',')
-        .map((g) => g.trim())
-        .filter(Boolean);
-      const parsedYear = Number.parseInt(ovYear, 10);
-
-      const res = await fetch('/api/admin/overrides', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          animeId: targetId,
-          title: cleanTitle,
-          synopsis: ovSynopsis.trim() || undefined,
-          posterUrl: ovPosterUrl.trim() || undefined,
-          year: Number.isFinite(parsedYear) ? parsedYear : undefined,
-          genres: genres.length > 0 ? genres : undefined,
-          isCustomSeries: ovIsCustom,
-          source1VfPath: ovS1VfPath.trim() || undefined,
-          source1VostfrPath: ovS1VostfrPath.trim() || undefined,
-          source2VfPath: ovS2VfPath.trim() || undefined,
-          source2VostfrPath: ovS2VostfrPath.trim() || undefined,
-          manualSeasons: ovManualSeasons.length > 0 ? ovManualSeasons : undefined,
-          vfEpisodes: ovVfLinks,
-          vostfrEpisodes: ovVostfrLinks,
-        }),
+      const saved = await persistOverrideState({
+        targetId,
+        cleanTitle,
+        vfEpisodes: nextVfLinks,
+        vostfrEpisodes: nextVostfrLinks,
+        manualSeasons: nextManualSeasons,
       });
-      const payload = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        onNotify(payload.error || 'Impossible d’enregistrer la surcharge.');
-        return;
+      if (saved) {
+        onNotify(`Connexions et liens enregistrés pour « ${cleanTitle} ».`);
       }
-      onNotify(`Connexions et liens enregistrés pour « ${cleanTitle} ».`);
-      onCatalogUpdated();
-      await loadDashboard(adminToken);
     } finally {
       setOvSaving(false);
     }
@@ -693,7 +778,7 @@ export function AdminConsoleModal({
 
   async function handleProbeSourcePath(
     fieldKey: string,
-    source: 'source1' | 'source2',
+    source: 'source1' | 'source2' | 'source3',
     lang: LanguageMode,
     rawValue: string,
     setter: (next: string) => void
@@ -884,47 +969,48 @@ export function AdminConsoleModal({
     }
   }
 
-  function handleApplyBulkPaste() {
+  async function handleApplyBulkPaste() {
     const parsed = parseBulkEpisodeLines(bulkText, ovSelectedSeason);
     if (parsed.length === 0) {
       onNotify('Aucun lien HTTP/HTTPS valide détecté.');
       return;
     }
-    const mergeList = (existing: AdminEpisodeLink[]) => {
-      const map = new Map<string, AdminEpisodeLink>();
-      for (const item of existing) {
-        const sNum = clampSeasonNumber(item.seasonNumber);
-        map.set(`${sNum}:${item.episodeNumber}`, { ...item, seasonNumber: sNum });
-      }
-      for (const item of parsed) {
-        const sNum = clampSeasonNumber(item.seasonNumber);
-        map.set(`${sNum}:${item.episodeNumber}`, { ...item, seasonNumber: sNum });
-      }
-      return Array.from(map.values()).sort(
-        (a, b) =>
-          clampSeasonNumber(a.seasonNumber) - clampSeasonNumber(b.seasonNumber) ||
-          a.episodeNumber - b.episodeNumber
-      );
-    };
-    if (bulkLang === 'VF') setOvVfLinks(mergeList);
-    else setOvVostfrLinks(mergeList);
+    const nextVfLinks =
+      bulkLang === 'VF' ? mergeEpisodeLinkLists(ovVfLinks, parsed) : ovVfLinks;
+    const nextVostfrLinks =
+      bulkLang === 'VOSTFR' ? mergeEpisodeLinkLists(ovVostfrLinks, parsed) : ovVostfrLinks;
+    const nextManualSeasons = mergeManualSeasonsWithParsed(ovManualSeasons, parsed);
 
-    // Ensure any new season numbers referenced by pasted lines exist in manualSeasons if beyond catalog
-    const importedSeasons = new Set(parsed.map((p) => clampSeasonNumber(p.seasonNumber)));
-    setOvManualSeasons((prev) => {
-      const existing = new Set(prev.map((m) => m.seasonNumber));
-      const next = [...prev];
-      for (const sNum of importedSeasons) {
-        if (!existing.has(sNum) && !catalogSeasonNumbers.has(sNum)) {
-          next.push({ seasonNumber: sNum, label: `Saison ${sNum}` });
-        }
-      }
-      return next.sort((a, b) => a.seasonNumber - b.seasonNumber);
-    });
-
+    if (bulkLang === 'VF') setOvVfLinks(nextVfLinks);
+    else setOvVostfrLinks(nextVostfrLinks);
+    setOvManualSeasons(nextManualSeasons);
     setBulkText('');
+
+    const cleanTitle = ovTitle.trim();
+    const targetId = (ovIsCustom ? slugifyAnimeId(ovAnimeId || cleanTitle) : ovAnimeId).trim();
+    if (adminToken && cleanTitle && targetId) {
+      setOvSaving(true);
+      try {
+        const saved = await persistOverrideState({
+          targetId,
+          cleanTitle,
+          vfEpisodes: nextVfLinks,
+          vostfrEpisodes: nextVostfrLinks,
+          manualSeasons: nextManualSeasons,
+        });
+        if (saved) {
+          onNotify(
+            `${parsed.length} lien(s) ${bulkLang} importé(s) et publié(s) pour « ${cleanTitle} ».`
+          );
+          return;
+        }
+      } finally {
+        setOvSaving(false);
+      }
+    }
+
     onNotify(
-      `${parsed.length} lien(s) ${bulkLang} importé(s) (Saison ${ovSelectedSeason}). Pensez à enregistrer.`
+      `${parsed.length} lien(s) ${bulkLang} importé(s) (Saison ${ovSelectedSeason}). Renseignez le titre et enregistrez.`
     );
   }
 
@@ -2016,6 +2102,8 @@ export function AdminConsoleModal({
                             setOvS1VostfrPath('');
                             setOvS2VfPath('');
                             setOvS2VostfrPath('');
+                            setOvS3VfPath('');
+                            setOvS3VostfrPath('');
                             setProbeResultByKey({});
                           }}
                           className={`rounded-md px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
@@ -2400,6 +2488,26 @@ export function AdminConsoleModal({
                                 value: activeManualSeasonObj?.source2VostfrPath || '',
                                 patchField: 'source2VostfrPath' as const,
                               },
+                              {
+                                key: `s${ovSelectedSeason}-s3-vf`,
+                                id: 'ov-season-s3-vf',
+                                source: 'source3' as const,
+                                lang: 'VF' as const,
+                                label: `Source 3 · VF (Saison ${ovSelectedSeason})`,
+                                placeholder: `/anime/nom/`,
+                                value: activeManualSeasonObj?.source3VfPath || '',
+                                patchField: 'source3VfPath' as const,
+                              },
+                              {
+                                key: `s${ovSelectedSeason}-s3-vostfr`,
+                                id: 'ov-season-s3-vostfr',
+                                source: 'source3' as const,
+                                lang: 'VOSTFR' as const,
+                                label: `Source 3 · VOSTFR (Saison ${ovSelectedSeason})`,
+                                placeholder: `/anime/nom/`,
+                                value: activeManualSeasonObj?.source3VostfrPath || '',
+                                patchField: 'source3VostfrPath' as const,
+                              },
                             ] as const
                           ).map((field) => (
                             <div key={field.key} className="space-y-1">
@@ -2459,7 +2567,7 @@ export function AdminConsoleModal({
                         <div className="flex items-center gap-2">
                           <Link2 className="h-4 w-4 text-[#FB923C]" aria-hidden="true" />
                           <p className="text-xs font-bold text-[#F4F5F7]">
-                            Connexion directe aux pages sources (Saison 1 · Source 1 &amp; Source 2)
+                            Connexion directe aux pages sources (Saison 1 · Source 1, 2 &amp; 3)
                           </p>
                         </div>
                         <span className="text-[11px] text-[#9CA3AF]">
@@ -2505,6 +2613,24 @@ export function AdminConsoleModal({
                               placeholder: '/catalogue/nom/saison1/vostfr/',
                               value: ovS2VostfrPath,
                               setter: setOvS2VostfrPath,
+                            },
+                            {
+                              key: 's3-vf',
+                              source: 'source3' as const,
+                              lang: 'VF' as const,
+                              label: 'Source 3 · VF',
+                              placeholder: '/anime/nom/',
+                              value: ovS3VfPath,
+                              setter: setOvS3VfPath,
+                            },
+                            {
+                              key: 's3-vostfr',
+                              source: 'source3' as const,
+                              lang: 'VOSTFR' as const,
+                              label: 'Source 3 · VOSTFR',
+                              placeholder: '/anime/nom/',
+                              value: ovS3VostfrPath,
+                              setter: setOvS3VostfrPath,
                             },
                           ] as const
                         ).map((field) => (

@@ -132,6 +132,11 @@ export function pickNextAnimeForWorker(
     const priority = getAnimePopularityPriority(series);
     const record = memoryState.availability[key];
 
+    const ov = memoryState.adminOverrides?.[key];
+    const hasManualEpisodeLinks = Boolean(
+      ov && (ov.vfEpisodes.length > 0 || ov.vostfrEpisodes.length > 0)
+    );
+
     if (!record) {
       if (
         !bestNeverChecked ||
@@ -147,6 +152,7 @@ export function pickNextAnimeForWorker(
     const validTs = Number.isFinite(checkedMs) ? checkedMs : 0;
 
     if (!record.available) {
+      if (hasManualEpisodeLinks) continue;
       const fingerprintChanged =
         Boolean(sourcesFingerprint) &&
         Boolean(record.sourcesFingerprint) &&

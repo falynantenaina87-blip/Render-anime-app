@@ -25,10 +25,12 @@ import {
   normalizeAdminOverride,
   normalizeAnnouncement,
   normalizeStaffPicks,
+  slugifyAnimeId,
   sortReportsByPriority,
   upsertAnimeReport,
   type UpsertReportInput,
 } from '../src/utils/adminData.ts';
+import { compactSearchKey } from '../src/utils/source1Parser.ts';
 import {
   buildAnalyzedAnimeDetail,
   buildAnalyzedCoverageSummaries,
@@ -49,6 +51,7 @@ import {
   mergePlaybackMemoryStates,
   normalizeMemoryState,
   normalizeSourceRoutingConfig,
+  reconcileMemoryAvailability,
   recordAnimeAvailability,
   recordWatchOnlyHostForEpisode,
   recordWorkerTaskLog,
@@ -196,7 +199,7 @@ class ServerMemoryStore {
   }
 
   public mergeState(remote: PlaybackMemoryState): void {
-    this.state = mergePlaybackMemoryStates(this.state, remote);
+    this.state = reconcileMemoryAvailability(mergePlaybackMemoryStates(this.state, remote));
   }
 
   private scheduleCloudPush(immediate = false): void {
@@ -226,7 +229,7 @@ class ServerMemoryStore {
       if (!fs.existsSync(this.storageFile)) return;
       const raw = fs.readFileSync(this.storageFile, 'utf8');
       if (!raw.trim()) return;
-      this.state = normalizeMemoryState(JSON.parse(raw));
+      this.state = reconcileMemoryAvailability(normalizeMemoryState(JSON.parse(raw)));
     } catch {
       this.state = createEmptyMemoryState();
     }
@@ -425,19 +428,44 @@ class ServerMemoryStore {
         normalized.source1VostfrPath ||
         normalized.source2VfPath ||
         normalized.source2VostfrPath ||
+        normalized.source3VfPath ||
+        normalized.source3VostfrPath ||
         normalized.manualSeasons?.some(
-          (ms) => ms.source1VfPath || ms.source1VostfrPath || ms.source2VfPath || ms.source2VostfrPath
+          (ms) =>
+            ms.source1VfPath ||
+            ms.source1VostfrPath ||
+            ms.source2VfPath ||
+            ms.source2VostfrPath ||
+            ms.source3VfPath ||
+            ms.source3VostfrPath
         )
     );
+    const hasAnyManualLinks =
+      normalized.vfEpisodes.length > 0 ||
+      normalized.vostfrEpisodes.length > 0 ||
+      hasSourceBindings ||
+      Boolean(normalized.manualSeasons && normalized.manualSeasons.length > 0);
     const seasonNumbers = new Set<number>([1]);
     for (const ms of normalized.manualSeasons || []) seasonNumbers.add(ms.seasonNumber);
     for (const ep of normalized.vfEpisodes) seasonNumbers.add(ep.seasonNumber || 1);
     for (const ep of normalized.vostfrEpisodes) seasonNumbers.add(ep.seasonNumber || 1);
 
     const nextAvailability = { ...this.state.availability };
-    if (hasSourceBindings || (normalized.manualSeasons && normalized.manualSeasons.length > 0)) {
-      // Clear stale negative availability cache so live episode probe re-runs with the new source links
-      delete nextAvailability[key];
+    if (hasAnyManualLinks) {
+      const titleSlug = slugifyAnimeId(normalized.title || '');
+      const titleCompact = compactSearchKey(normalized.title || '');
+      for (const [aKey, aRec] of Object.entries(nextAvailability)) {
+        if (aRec.available && aKey.toLowerCase() !== key) continue;
+        const cleanAKey = aKey.trim().toLowerCase();
+        const aCompact = compactSearchKey(aRec.title || '');
+        if (
+          cleanAKey === key ||
+          (titleSlug && cleanAKey === titleSlug) ||
+          (titleCompact.length >= 4 && aCompact === titleCompact)
+        ) {
+          delete nextAvailability[aKey];
+        }
+      }
     }
 
     this.state = {
@@ -464,10 +492,13 @@ class ServerMemoryStore {
         vostfrPath: normalized.source1VostfrPath,
         source2VfPath: normalized.source2VfPath,
         source2VostfrPath: normalized.source2VostfrPath,
+        source3VfPath: normalized.source3VfPath,
+        source3VostfrPath: normalized.source3VostfrPath,
         seasonsCount: seasonNumbers.size,
         checkedBy: 'user',
       });
     }
+    this.state = reconcileMemoryAvailability(this.state);
     this.flushToDisk(true);
     return normalized;
   }
@@ -821,8 +852,8 @@ class ServerMemoryStore {
     try {
       const parsed = JSON.parse(rawJson);
       this.mergeState(normalizeMemoryState(parsed));
-      this.flushToDisk();
-      void this.pushToAllConfiguredClouds();
+      this.state = reconcileMemoryAvailability(this.state);
+      this.flushToDisk(true);
       return true;
     } catch {
       return false;

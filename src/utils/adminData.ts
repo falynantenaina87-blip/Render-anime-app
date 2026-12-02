@@ -11,7 +11,7 @@ import type {
   SiteAnnouncement,
   StaffPickItem,
 } from '../types/stream.ts';
-import { isSafePublicHttpUrl, normalizeSearchText } from './source1Parser.ts';
+import { compactSearchKey, isSafePublicHttpUrl, normalizeSearchText } from './source1Parser.ts';
 
 export function slugifyAnimeId(input: string): string {
   return normalizeSearchText(input)
@@ -198,6 +198,8 @@ export function sanitizeManualSeasons(raw: unknown): AdminSeasonOverride[] {
       source1VostfrPath: sanitizeAdminSourcePath(obj.source1VostfrPath),
       source2VfPath: sanitizeAdminSourcePath(obj.source2VfPath),
       source2VostfrPath: sanitizeAdminSourcePath(obj.source2VostfrPath),
+      source3VfPath: sanitizeAdminSourcePath(obj.source3VfPath),
+      source3VostfrPath: sanitizeAdminSourcePath(obj.source3VostfrPath),
     });
   }
 
@@ -220,6 +222,8 @@ export function normalizeAdminOverride(raw: unknown): AdminOverrideRecord | null
   const source1VostfrPath = sanitizeAdminSourcePath(obj.source1VostfrPath);
   const source2VfPath = sanitizeAdminSourcePath(obj.source2VfPath);
   const source2VostfrPath = sanitizeAdminSourcePath(obj.source2VostfrPath);
+  const source3VfPath = sanitizeAdminSourcePath(obj.source3VfPath);
+  const source3VostfrPath = sanitizeAdminSourcePath(obj.source3VostfrPath);
 
   const posterUrl =
     typeof obj.posterUrl === 'string' &&
@@ -261,6 +265,8 @@ export function normalizeAdminOverride(raw: unknown): AdminOverrideRecord | null
     source1VostfrPath,
     source2VfPath,
     source2VostfrPath,
+    source3VfPath,
+    source3VostfrPath,
     manualSeasons: manualSeasons.length > 0 ? manualSeasons : undefined,
     vfEpisodes,
     vostfrEpisodes,
@@ -269,6 +275,59 @@ export function normalizeAdminOverride(raw: unknown): AdminOverrideRecord | null
         ? obj.updatedAt.trim()
         : new Date().toISOString(),
   };
+}
+
+export function hasAnyOverrideCoverage(ov?: AdminOverrideRecord): boolean {
+  if (!ov) return false;
+  if (ov.vfEpisodes.length > 0 || ov.vostfrEpisodes.length > 0) return true;
+  if (ov.manualSeasons && ov.manualSeasons.length > 0) return true;
+  return Boolean(
+    ov.source1VfPath ||
+      ov.source1VostfrPath ||
+      ov.source2VfPath ||
+      ov.source2VostfrPath ||
+      ov.source3VfPath ||
+      ov.source3VostfrPath
+  );
+}
+
+export function findMatchingOverrideForSeries(
+  series: Pick<AnimeSeries, 'id' | 'slug' | 'title' | 'originalTitle' | 'seasons'>,
+  overrides: Record<string, AdminOverrideRecord>
+): AdminOverrideRecord | undefined {
+  const candidateKeys = new Set<string>();
+  const addKey = (raw?: string) => {
+    const clean = (raw || '').trim().toLowerCase();
+    if (clean) candidateKeys.add(clean);
+    const slugified = raw ? slugifyAnimeId(raw) : '';
+    if (slugified) candidateKeys.add(slugified);
+  };
+
+  addKey(series.id);
+  addKey(series.slug);
+  addKey(series.title);
+  addKey(series.originalTitle);
+  for (const s of series.seasons || []) {
+    addKey(s.slug);
+  }
+
+  for (const k of candidateKeys) {
+    if (overrides[k]) return overrides[k];
+  }
+
+  const seriesCompacts = [series.title, series.originalTitle, series.slug, series.id]
+    .map((s) => compactSearchKey(s || ''))
+    .filter((k) => k.length >= 4);
+
+  for (const ov of Object.values(overrides)) {
+    const ovId = ov.animeId.trim().toLowerCase();
+    if (candidateKeys.has(ovId)) return ov;
+    const ovCompact = compactSearchKey(ov.title || ov.animeId);
+    if (ovCompact.length >= 4 && seriesCompacts.includes(ovCompact)) {
+      return ov;
+    }
+  }
+  return undefined;
 }
 
 function buildSeasonEntriesWithOverride(
@@ -297,6 +356,8 @@ function buildSeasonEntriesWithOverride(
       vostfrPath: ov.source1VostfrPath,
       source2VfPath: ov.source2VfPath,
       source2VostfrPath: ov.source2VostfrPath,
+      source3VfPath: ov.source3VfPath,
+      source3VostfrPath: ov.source3VostfrPath,
       vfEpisodesCount: fallbackVfCount,
       vostfrEpisodesCount: fallbackVostfrCount,
     });
@@ -308,16 +369,20 @@ function buildSeasonEntriesWithOverride(
     const s1Vost = ms.source1VostfrPath || (ms.seasonNumber === 1 ? ov.source1VostfrPath : undefined);
     const s2Vf = ms.source2VfPath || (ms.seasonNumber === 1 ? ov.source2VfPath : undefined);
     const s2Vost = ms.source2VostfrPath || (ms.seasonNumber === 1 ? ov.source2VostfrPath : undefined);
+    const s3Vf = ms.source3VfPath || (ms.seasonNumber === 1 ? ov.source3VfPath : undefined);
+    const s3Vost = ms.source3VostfrPath || (ms.seasonNumber === 1 ? ov.source3VostfrPath : undefined);
     bySeason.set(ms.seasonNumber, {
       seasonNumber: ms.seasonNumber,
       label: ms.label || prev?.label || `Saison ${ms.seasonNumber}`,
       slug: prev?.slug || baseSlug,
-      hasVf: Boolean(prev?.hasVf || s1Vf || s2Vf),
-      hasVostfr: Boolean(prev?.hasVostfr || s1Vost || s2Vost),
+      hasVf: Boolean(prev?.hasVf || s1Vf || s2Vf || s3Vf),
+      hasVostfr: Boolean(prev?.hasVostfr || s1Vost || s2Vost || s3Vost),
       vfPath: s1Vf || prev?.vfPath,
       vostfrPath: s1Vost || prev?.vostfrPath,
       source2VfPath: s2Vf || prev?.source2VfPath,
       source2VostfrPath: s2Vost || prev?.source2VostfrPath,
+      source3VfPath: s3Vf || prev?.source3VfPath,
+      source3VostfrPath: s3Vost || prev?.source3VostfrPath,
       vfEpisodesCount: prev?.vfEpisodesCount || 0,
       vostfrEpisodesCount: prev?.vostfrEpisodesCount || 0,
       tmdbId: prev?.tmdbId,
@@ -332,8 +397,10 @@ function buildSeasonEntriesWithOverride(
     s1.vostfrPath = ov.source1VostfrPath || s1.vostfrPath;
     s1.source2VfPath = ov.source2VfPath || s1.source2VfPath;
     s1.source2VostfrPath = ov.source2VostfrPath || s1.source2VostfrPath;
-    if (ov.source1VfPath || ov.source2VfPath) s1.hasVf = true;
-    if (ov.source1VostfrPath || ov.source2VostfrPath) s1.hasVostfr = true;
+    s1.source3VfPath = ov.source3VfPath || s1.source3VfPath;
+    s1.source3VostfrPath = ov.source3VostfrPath || s1.source3VostfrPath;
+    if (ov.source1VfPath || ov.source2VfPath || ov.source3VfPath) s1.hasVf = true;
+    if (ov.source1VostfrPath || ov.source2VostfrPath || ov.source3VostfrPath) s1.hasVostfr = true;
   }
 
   // Count manual links per season & ensure missing seasons are synthesized
@@ -383,23 +450,35 @@ export function mergeOverridesIntoCatalog(
   catalog: AnimeSeries[],
   overrides: Record<string, AdminOverrideRecord>
 ): AnimeSeries[] {
+  const matchedOverrideIds = new Set<string>();
   const result = catalog.map((series) => {
-    const ov = overrides[series.id.toLowerCase()];
+    const ov = findMatchingOverrideForSeries(series, overrides);
     if (!ov) return series;
+    matchedOverrideIds.add(ov.animeId.toLowerCase());
     const hasManualSeasonsBinding = Boolean(
       ov.manualSeasons?.some(
-        (ms) => ms.source1VfPath || ms.source1VostfrPath || ms.source2VfPath || ms.source2VostfrPath
+        (ms) =>
+          ms.source1VfPath ||
+          ms.source1VostfrPath ||
+          ms.source2VfPath ||
+          ms.source2VostfrPath ||
+          ms.source3VfPath ||
+          ms.source3VostfrPath
       )
     );
     const hasManualSeasonVf = Boolean(
-      ov.manualSeasons?.some((ms) => ms.source1VfPath || ms.source2VfPath)
+      ov.manualSeasons?.some((ms) => ms.source1VfPath || ms.source2VfPath || ms.source3VfPath)
     );
     const hasManualSeasonVostfr = Boolean(
-      ov.manualSeasons?.some((ms) => ms.source1VostfrPath || ms.source2VostfrPath)
+      ov.manualSeasons?.some(
+        (ms) => ms.source1VostfrPath || ms.source2VostfrPath || ms.source3VostfrPath
+      )
     );
-    const hasSourceVf = Boolean(ov.source1VfPath || ov.source2VfPath || hasManualSeasonVf);
+    const hasSourceVf = Boolean(
+      ov.source1VfPath || ov.source2VfPath || ov.source3VfPath || hasManualSeasonVf
+    );
     const hasSourceVostfr = Boolean(
-      ov.source1VostfrPath || ov.source2VostfrPath || hasManualSeasonVostfr
+      ov.source1VostfrPath || ov.source2VostfrPath || ov.source3VostfrPath || hasManualSeasonVostfr
     );
     const hasSourceBinding = hasSourceVf || hasSourceVostfr || hasManualSeasonsBinding;
     const hasOverrideLinks = ov.vfEpisodes.length > 0 || ov.vostfrEpisodes.length > 0;
@@ -431,6 +510,8 @@ export function mergeOverridesIntoCatalog(
       vostfrPath: ov.source1VostfrPath || series.vostfrPath,
       source2VfPath: ov.source2VfPath || series.source2VfPath,
       source2VostfrPath: ov.source2VostfrPath || series.source2VostfrPath,
+      source3VfPath: ov.source3VfPath || series.source3VfPath,
+      source3VostfrPath: ov.source3VostfrPath || series.source3VostfrPath,
       hasVf: series.hasVf || ov.vfEpisodes.length > 0 || hasSourceVf,
       hasVostfr: series.hasVostfr || ov.vostfrEpisodes.length > 0 || hasSourceVostfr,
       vfEpisodesCount: vfCount,
@@ -455,16 +536,20 @@ export function mergeOverridesIntoCatalog(
   const existingIds = new Set(result.map((s) => s.id.toLowerCase()));
   for (const ov of Object.values(overrides)) {
     const key = ov.animeId.toLowerCase();
-    if (existingIds.has(key)) continue;
+    if (existingIds.has(key) || matchedOverrideIds.has(key)) continue;
     const hasManualSeasonVf = Boolean(
-      ov.manualSeasons?.some((ms) => ms.source1VfPath || ms.source2VfPath)
+      ov.manualSeasons?.some((ms) => ms.source1VfPath || ms.source2VfPath || ms.source3VfPath)
     );
     const hasManualSeasonVostfr = Boolean(
-      ov.manualSeasons?.some((ms) => ms.source1VostfrPath || ms.source2VostfrPath)
+      ov.manualSeasons?.some(
+        (ms) => ms.source1VostfrPath || ms.source2VostfrPath || ms.source3VostfrPath
+      )
     );
-    const hasSourceVf = Boolean(ov.source1VfPath || ov.source2VfPath || hasManualSeasonVf);
+    const hasSourceVf = Boolean(
+      ov.source1VfPath || ov.source2VfPath || ov.source3VfPath || hasManualSeasonVf
+    );
     const hasSourceVostfr = Boolean(
-      ov.source1VostfrPath || ov.source2VostfrPath || hasManualSeasonVostfr
+      ov.source1VostfrPath || ov.source2VostfrPath || ov.source3VostfrPath || hasManualSeasonVostfr
     );
     const hasSourceBinding = hasSourceVf || hasSourceVostfr;
     const hasVf = ov.vfEpisodes.length > 0 || hasSourceVf;
@@ -498,6 +583,8 @@ export function mergeOverridesIntoCatalog(
       vostfrPath: ov.source1VostfrPath,
       source2VfPath: ov.source2VfPath,
       source2VostfrPath: ov.source2VostfrPath,
+      source3VfPath: ov.source3VfPath,
+      source3VostfrPath: ov.source3VostfrPath,
       vfEpisodesCount: ov.vfEpisodes.length,
       vostfrEpisodesCount: ov.vostfrEpisodes.length,
       seasons,

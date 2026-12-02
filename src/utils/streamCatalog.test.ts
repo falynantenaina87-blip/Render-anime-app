@@ -6,7 +6,9 @@ import {
   buildSearchQueryVariants,
   buildSlugCandidates,
   clampAdSeconds,
+  compactSearchKey,
   detectAntiBotChallenge,
+  expandSpacingAndPunctuationVariants,
   extractAjaxSearchProIds,
   extractAllIframeSrcs,
   extractDirectMediaUrlsFromHtml,
@@ -21,6 +23,7 @@ import {
   extractPrimaryIframeSrc,
   findBestCatalogMatch,
   formatEpisodeLabel,
+  hasJapaneseChars,
   heightToQualityLabel,
   isDeadEmbedPageHtml,
   isHlsStreamUrl,
@@ -957,16 +960,17 @@ test('probeRemoteVideoStream rejects JSON, HTML, HLS, and unsafe URLs and accept
 });
 
 test('buildSearchQueryVariants, alias slug candidates, strict findBestCatalogMatch, and mapAniListMediaToSeries improve source detection', () => {
-  // Skips pure Kanji originalTitle while preserving Latin/Romaji aliases, apostrophe & article-stripped variants
+  // Keeps Latin/Romaji variants first and preserves native Japanese originalTitle as trailing fallback
   const variants = buildSearchQueryVariants({
     slug: 'l-attaque-des-titans',
     title: "L'Attaque des Titans : Saison 4",
     originalTitle: '進撃の巨人',
     aliases: ['Shingeki no Kyojin', 'Attack on Titan'],
   });
-  assert.equal(variants.some((v) => v.includes('進撃の巨人')), false);
+  assert.ok(variants.some((v) => v.includes('進撃の巨人')));
   assert.ok(variants.includes('Shingeki no Kyojin'));
   assert.ok(variants.includes('Attack on Titan'));
+  assert.ok(variants.indexOf('Shingeki no Kyojin') < variants.indexOf('進撃の巨人'));
   assert.ok(variants.some((v) => v.toLowerCase().includes('attaque des titans')));
 
   const slugs = buildSlugCandidates({
@@ -1042,6 +1046,67 @@ test('buildSearchQueryVariants, alias slug candidates, strict findBestCatalogMat
     null
   );
 });
+
+test('compactSearchKey, spacing/punctuation variants, Romaji relaxation, and native Japanese matching detect spaced & JP titles', () => {
+  assert.equal(hasJapaneseChars('薬屋のひとりごと'), true);
+  assert.equal(hasJapaneseChars('Dan Da Dan'), false);
+
+  assert.equal(compactSearchKey('Dan Da Dan'), 'dandadan');
+  assert.equal(compactSearchKey('Spy × Family'), 'spyxfamily');
+  assert.equal(compactSearchKey('Dr. Stone'), 'drstone');
+  assert.equal(compactSearchKey('Kaiju n°8'), 'kaijuno8');
+
+  const dddVariants = expandSpacingAndPunctuationVariants('Dan Da Dan');
+  assert.ok(dddVariants.includes('DanDaDan'));
+  const camelVariants = expandSpacingAndPunctuationVariants('DanDaDan');
+  assert.ok(camelVariants.some((v) => v.toLowerCase() === 'dan da dan'));
+
+  const spacedSlugs = buildSlugCandidates({
+    slug: 'dan-da-dan',
+    title: 'Dan Da Dan',
+    originalTitle: 'ダンダダン',
+  });
+  assert.ok(spacedSlugs.includes('dandadan'));
+
+  const haikyuSlugs = buildSlugCandidates({
+    slug: 'haikyuu',
+    title: 'Haikyu!!',
+  });
+  assert.ok(haikyuSlugs.includes('haikyuu'));
+  assert.ok(haikyuSlugs.includes('haikyu'));
+
+  // Spacing mismatch match ("Dan Da Dan" -> "Dandadan")
+  const dddMatch = findBestCatalogMatch(
+    [{ slug: 'dandadan-vf', title: 'Dandadan (VF)', path: '/anime/dandadan-vf/' }],
+    { slug: 'dan-da-dan', title: 'Dan Da Dan', originalTitle: 'ダンダダン' },
+    { minScore: 25 }
+  );
+  assert.equal(dddMatch?.slug, 'dandadan-vf');
+
+  // Punctuation / Romaji mismatch ("Kaiju n°8" -> "Kaiju No. 8")
+  const kaijuMatch = findBestCatalogMatch(
+    [{ slug: 'kaiju-no-8', title: 'Kaiju No. 8', path: '/anime/kaiju-no-8/' }],
+    { slug: 'kaiju-n-8', title: 'Kaiju n°8' },
+    { minScore: 25 }
+  );
+  assert.equal(kaijuMatch?.slug, 'kaiju-no-8');
+
+  // Native Japanese title matching when Latin title differs
+  const jpMatch = findBestCatalogMatch(
+    [
+      { slug: 'other-anime', title: 'Other Anime', path: '/anime/other/' },
+      { slug: 'kusuriya', title: '薬屋のひとりごと', path: '/anime/kusuriya/' },
+    ],
+    {
+      slug: 'les-carnets-de-l-apothicaire',
+      title: "Les Carnets de l'Apothicaire",
+      originalTitle: '薬屋のひとりごと',
+    },
+    { minScore: 25 }
+  );
+  assert.equal(jpMatch?.slug, 'kusuriya');
+});
+
 
 
 

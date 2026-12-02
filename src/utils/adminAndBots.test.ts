@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  findMatchingOverrideForSeries,
   formatAdminCatalogOptionLabel,
   formatEpisodeProbeSummary,
+  hasAnyOverrideCoverage,
   mergeManualEpisodes,
   mergeOverridesIntoCatalog,
   normalizeAnnouncement,
@@ -40,6 +42,7 @@ import {
   mergeStoredIframeMirrors,
   normalizeMemoryState,
   normalizeSourceRoutingConfig,
+  reconcileMemoryAvailability,
   recordAnimeAvailability,
   recordWatchOnlyHostForEpisode,
   recordWorkingPlayer,
@@ -1390,6 +1393,99 @@ test('getAnimesMissingStoredIframesIds and pickNextAnimeForWorker re-queue analy
   assert.equal(cfg.storeIframesEnabled, true);
   assert.equal(cfg.storedIframesMode, 'prefer');
 });
+
+test('manual overrides across slug/compact variations and backup reconciliation always mark catalog cards available', () => {
+  const unavailableDanDaDan: AnimeSeries = {
+    id: 'dan-da-dan',
+    slug: 'dan-da-dan',
+    title: 'Dan Da Dan',
+    originalTitle: 'ダンダダン',
+    synopsis: 'Test',
+    year: 2024,
+    rating: 8.8,
+    genres: ['Action'],
+    posterUrl: '/poster.jpg',
+    backdropUrl: '/backdrop.jpg',
+    accentHue: '#F97316',
+    hasVf: false,
+    hasVostfr: false,
+    defaultLang: 'VF',
+    vfEpisodesCount: 0,
+    vostfrEpisodesCount: 0,
+    isLatest: false,
+    latestEpisodeLabel: '',
+    sourceSynced: false,
+    isAvailable: false,
+    availabilityMessage: "Cet animé n'est pas disponible dans StreamApp.",
+  };
+
+  // Override saved under collapsed slug "dandadan" still matches TMDB card "dan-da-dan" ("Dan Da Dan")
+  const overrides = {
+    dandadan: {
+      animeId: 'dandadan',
+      title: 'Dandadan',
+      source3VostfrPath: '/anime/dandadan/',
+      vfEpisodes: [{ seasonNumber: 1, episodeNumber: 1, url: 'https://cdn.example.com/ep1.mp4' }],
+      vostfrEpisodes: [],
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+  };
+
+  const matched = findMatchingOverrideForSeries(unavailableDanDaDan, overrides);
+  assert.ok(matched);
+  assert.equal(matched.animeId, 'dandadan');
+  assert.equal(hasAnyOverrideCoverage(matched), true);
+
+  const merged = mergeOverridesIntoCatalog([unavailableDanDaDan], overrides);
+  // Should not create duplicate card; updates existing card in place
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].isAvailable, true);
+  assert.equal(merged[0].availabilityMessage, undefined);
+  assert.equal(merged[0].vfEpisodesCount, 1);
+  assert.equal(merged[0].source3VostfrPath, '/anime/dandadan/');
+
+  // groupAnimeSeasons must preserve isAvailable: true from manual overrides
+  const grouped = groupAnimeSeasons(merged);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].isAvailable, true);
+  assert.equal(grouped[0].availabilityMessage, undefined);
+
+  // reconcileMemoryAvailability purges stale negative availability when manual overrides or stored iframes exist
+  let mem = createEmptyMemoryState();
+  mem = recordAnimeAvailability(mem, {
+    animeId: 'dan-da-dan',
+    title: 'Dan Da Dan',
+    available: false,
+    vfEpisodesCount: 0,
+    vostfrEpisodesCount: 0,
+    reason: "Cet animé n'est pas disponible dans StreamApp pour le moment.",
+  });
+  mem.adminOverrides = overrides;
+  mem = recordWorkingPlayer(mem, {
+    animeId: 'sakamoto-days',
+    seasonNumber: 1,
+    lang: 'VF',
+    episodeNumber: 1,
+    hostIndex: 0,
+    playerLabel: 'LECTEUR 1',
+    format: 'MP4',
+    quality: '1080P',
+    embedUrl: 'https://my.mail.ru/video/embed/123456',
+  });
+  mem = recordAnimeAvailability(mem, {
+    animeId: 'sakamoto-days',
+    title: 'Sakamoto Days',
+    available: false,
+    vfEpisodesCount: 0,
+    vostfrEpisodesCount: 0,
+  });
+
+  const reconciled = reconcileMemoryAvailability(mem);
+  assert.equal(reconciled.availability['dan-da-dan'], undefined);
+  assert.equal(reconciled.availability['dandadan']?.available, true);
+  assert.equal(reconciled.availability['sakamoto-days'], undefined);
+});
+
 
 
 

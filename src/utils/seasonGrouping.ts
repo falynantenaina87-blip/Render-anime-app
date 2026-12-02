@@ -209,6 +209,8 @@ function toSeasonEntries(series: AnimeSeries, parsed: ParsedSeasonInfo): AnimeSe
       vostfrPath: series.vostfrPath,
       source2VfPath: series.source2VfPath,
       source2VostfrPath: series.source2VostfrPath,
+      source3VfPath: series.source3VfPath,
+      source3VostfrPath: series.source3VostfrPath,
       vfEpisodesCount: series.vfEpisodesCount,
       vostfrEpisodesCount: series.vostfrEpisodesCount,
       tmdbId: series.tmdbId,
@@ -235,6 +237,8 @@ function mergeSeasonList(existing: AnimeSeasonEntry[], incoming: AnimeSeasonEntr
       vostfrPath: prev.vostfrPath || s.vostfrPath,
       source2VfPath: prev.source2VfPath || s.source2VfPath,
       source2VostfrPath: prev.source2VostfrPath || s.source2VostfrPath,
+      source3VfPath: prev.source3VfPath || s.source3VfPath,
+      source3VostfrPath: prev.source3VostfrPath || s.source3VostfrPath,
       vfEpisodesCount: Math.max(prev.vfEpisodesCount, s.vfEpisodesCount),
       vostfrEpisodesCount: Math.max(prev.vostfrEpisodesCount, s.vostfrEpisodesCount),
       tmdbId: prev.tmdbId || s.tmdbId,
@@ -320,6 +324,17 @@ export function groupAnimeSeasons(items: AnimeSeries[]): AnimeSeries[] {
         !bucket.canonical.isSeed);
 
     const prevCanonical = bucket.canonical;
+    const mergedIsAvailable =
+      item.isAvailable === true || prevCanonical.isAvailable === true
+        ? true
+        : item.isAvailable === false && prevCanonical.isAvailable === false
+        ? false
+        : prevCanonical.isAvailable ?? item.isAvailable;
+    const mergedAvailMsg =
+      mergedIsAvailable === true
+        ? undefined
+        : prevCanonical.availabilityMessage || item.availabilityMessage;
+
     if (incomingIsBetterCanonical) {
       bucket.canonical = {
         ...item,
@@ -339,6 +354,10 @@ export function groupAnimeSeasons(items: AnimeSeries[]): AnimeSeries[] {
         vostfrPath: item.vostfrPath || prevCanonical.vostfrPath,
         source2VfPath: item.source2VfPath || prevCanonical.source2VfPath,
         source2VostfrPath: item.source2VostfrPath || prevCanonical.source2VostfrPath,
+        source3VfPath: item.source3VfPath || prevCanonical.source3VfPath,
+        source3VostfrPath: item.source3VostfrPath || prevCanonical.source3VostfrPath,
+        isAvailable: mergedIsAvailable,
+        availabilityMessage: mergedAvailMsg,
         isCustomAdmin: Boolean(item.isCustomAdmin || prevCanonical.isCustomAdmin),
       };
       bucket.parsed = parsed;
@@ -356,7 +375,11 @@ export function groupAnimeSeasons(items: AnimeSeries[]): AnimeSeries[] {
         vostfrPath: prevCanonical.vostfrPath || item.vostfrPath,
         source2VfPath: prevCanonical.source2VfPath || item.source2VfPath,
         source2VostfrPath: prevCanonical.source2VostfrPath || item.source2VostfrPath,
+        source3VfPath: prevCanonical.source3VfPath || item.source3VfPath,
+        source3VostfrPath: prevCanonical.source3VostfrPath || item.source3VostfrPath,
         isLatest: prevCanonical.isLatest || item.isLatest,
+        isAvailable: mergedIsAvailable,
+        availabilityMessage: mergedAvailMsg,
         isCustomAdmin: Boolean(prevCanonical.isCustomAdmin || item.isCustomAdmin),
       };
     }
@@ -417,8 +440,11 @@ export function scopeSeriesToSeason(
     vostfrPath: seasonEntry.vostfrPath,
     source2VfPath: seasonEntry.source2VfPath,
     source2VostfrPath: seasonEntry.source2VostfrPath,
+    source3VfPath: seasonEntry.source3VfPath,
+    source3VostfrPath: seasonEntry.source3VostfrPath,
     vfEpisodesCount: seasonEntry.vfEpisodesCount,
     vostfrEpisodesCount: seasonEntry.vostfrEpisodesCount,
+    isAvailable: series.isAvailable,
     seasons: [seasonEntry],
     seasonsCount: 1,
   };
