@@ -66,6 +66,7 @@ import {
 } from './src/utils/playbackMemory.ts';
 import {
   buildDownloadQualityChoices,
+  buildSearchQueryVariants,
   buildSlugCandidates,
   clampAdSeconds,
   classifyPlayerLabel,
@@ -78,12 +79,14 @@ import {
   extractMadaraHostOptionMetas,
   extractMyTvQualityOptions,
   findBestCatalogMatch,
+  hasLatinLetters,
   heightToQualityLabel,
   isDeadEmbedPageHtml,
   isHlsStreamUrl,
   isHtmlPayloadSample,
   isIgnoredVideoHost,
   isSafePublicHttpUrl,
+  mapAniListMediaToSeries,
   mapTmdbTvResultToSeries,
   mergeVfVostfrSeries,
   normalizeCandidateUrl,
@@ -254,6 +257,15 @@ function findMatchingSourceHeadersForUrl(targetUrl: string): {
   return {};
 }
 
+function getSource2ExtraHeaders(baseUrl: string, botSeed = 0): Record<string, string> {
+  const stealth = pickStealthHeaders(botSeed, `${baseUrl.replace(/\/+$/, '')}/`);
+  const matched = findMatchingSourceHeadersForUrl(baseUrl);
+  const out: Record<string, string> = { ...stealth };
+  if (matched.userAgent) out['User-Agent'] = matched.userAgent;
+  if (matched.cookie) out.Cookie = matched.cookie;
+  return out;
+}
+
 const DEMO_EPISODE_PATH = path.resolve(process.cwd(), 'server/assets/demo-episode.mp4');
 const DEMO_AD_PATH = path.resolve(process.cwd(), 'server/assets/demo-ad.mp4');
 const ADMIN_PASSCODE = (process.env.ADMIN_PASSCODE || '').trim();
@@ -395,6 +407,7 @@ interface CachedEpisodeMap {
   episodes: ParsedEpisodeOption[];
   httpStatus: number;
   antiBotBlocked: boolean;
+  transientError?: boolean;
 }
 
 const seriesEpisodeCache = new Map<string, CachedEpisodeMap>();
@@ -406,6 +419,7 @@ const source2EpisodeCache = new Map<
     pageUrl: string;
     pageHtml: string;
     antiBotBlocked: boolean;
+    transientError?: boolean;
   }
 >();
 const source3EpisodeCache = new Map<
@@ -417,6 +431,7 @@ const source3EpisodeCache = new Map<
     pageUrl: string;
     pageHtml: string;
     antiBotBlocked: boolean;
+    transientError?: boolean;
   }
 >();
 const resolvedEpisodeStreamCache = new Map<
@@ -901,6 +916,314 @@ async function fetchTmdbSearchAnime(query: string): Promise<AnimeSeries[]> {
   }
 }
 
+const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
+const aniListDiscoverPagesCache = new Map<
+  number,
+  { expiresAt: number; items: AnimeSeries[]; totalPages: number }
+>();
+const aniListAliasesCache = new Map<string, { expiresAt: number; aliases: string[] }>();
+
+function registerAniListAliases(
+  keys: Array<string | undefined>,
+  rawAliases: Array<string | undefined>
+): void {
+  const cleanAliases = Array.from(
+    new Set(
+      rawAliases
+        .map((a) => (a || '').trim())
+        .filter((a) => a.length >= 2 && hasLatinLetters(a))
+    )
+  );
+  if (cleanAliases.length === 0) return;
+  const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+  for (const rawKey of keys) {
+    const k = (rawKey || '').trim().toLowerCase();
+    if (!k) continue;
+    const prev = aniListAliasesCache.get(k);
+    const merged = prev
+      ? Array.from(new Set([...prev.aliases, ...cleanAliases]))
+      : cleanAliases;
+    aniListAliasesCache.set(k, { expiresAt, aliases: merged });
+  }
+}
+
+async function queryAniListGraphQl(
+  query: string,
+  variables: Record<string, unknown>,
+  timeoutMs = 5500
+): Promise<Record<string, unknown> | null> {
+  try {
+    const res = await fetchWithTimeout(
+      ANILIST_GRAPHQL_URL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ query, variables }),
+      },
+      timeoutMs
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: Record<string, unknown> };
+    return json.data || null;
+  } catch {
+    return null;
+  }
+}
+
+const ANILIST_PAGE_QUERY = `
+query ($page: Int, $perPage: Int, $search: String) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo {
+      total
+      perPage
+      currentPage
+      lastPage
+      hasNextPage
+    }
+    media(type: ANIME, sort: POPULARITY_DESC, isAdult: false, search: $search) {
+      id
+      title {
+        romaji
+        english
+        native
+      }
+      synonyms
+      genres
+      averageScore
+      startDate {
+        year
+      }
+      description(asHtml: false)
+      coverImage {
+        extraLarge
+        large
+      }
+      bannerImage
+    }
+  }
+}`;
+
+function aniListRecordToAnimeSeries(
+  media: Record<string, unknown>,
+  isLatest: boolean,
+  latestEpisodeLabel: string
+): AnimeSeries | null {
+  const base = mapAniListMediaToSeries(media);
+  if (!base) return null;
+  const titleObj =
+    media.title && typeof media.title === 'object'
+      ? (media.title as Record<string, unknown>)
+      : {};
+  const synonyms = Array.isArray(media.synonyms)
+    ? (media.synonyms as unknown[]).filter((s): s is string => typeof s === 'string')
+    : [];
+  registerAniListAliases(
+    [base.id, base.slug, base.title],
+    [
+      typeof titleObj.romaji === 'string' ? titleObj.romaji : undefined,
+      typeof titleObj.english === 'string' ? titleObj.english : undefined,
+      ...synonyms,
+    ]
+  );
+  return {
+    id: base.id,
+    slug: base.slug,
+    title: base.title,
+    originalTitle: base.originalTitle,
+    synopsis: base.synopsis,
+    year: base.year,
+    rating: base.rating,
+    genres: base.genres,
+    posterUrl: base.posterUrl,
+    backdropUrl: base.backdropUrl,
+    accentHue: '#F97316',
+    hasVf: true,
+    hasVostfr: true,
+    defaultLang: 'VF',
+    vfEpisodesCount: 24,
+    vostfrEpisodesCount: 24,
+    isLatest,
+    latestEpisodeLabel,
+    sourceSynced: true,
+  };
+}
+
+async function fetchAniListDiscoverPage(
+  page: number
+): Promise<{ items: AnimeSeries[]; totalPages: number }> {
+  const safePage = Math.max(1, Math.min(MAX_TMDB_DISCOVER_PAGES, Math.floor(page)));
+  const cached = aniListDiscoverPagesCache.get(safePage);
+  if (cached && Date.now() < cached.expiresAt) {
+    return { items: cached.items, totalPages: cached.totalPages };
+  }
+
+  const data = await queryAniListGraphQl(
+    ANILIST_PAGE_QUERY,
+    { page: safePage, perPage: 20 },
+    6500
+  );
+  const pageObj =
+    data?.Page && typeof data.Page === 'object'
+      ? (data.Page as Record<string, unknown>)
+      : null;
+  if (!pageObj) return { items: [], totalPages: 0 };
+
+  const pageInfo =
+    pageObj.pageInfo && typeof pageObj.pageInfo === 'object'
+      ? (pageObj.pageInfo as Record<string, unknown>)
+      : {};
+  const lastPageRaw = typeof pageInfo.lastPage === 'number' ? pageInfo.lastPage : safePage;
+  const totalPages = Math.min(MAX_TMDB_DISCOVER_PAGES, Math.max(safePage, lastPageRaw));
+  const mediaList = Array.isArray(pageObj.media)
+    ? (pageObj.media as Array<Record<string, unknown>>)
+    : [];
+
+  const items: AnimeSeries[] = [];
+  for (const media of mediaList) {
+    const mapped = aniListRecordToAnimeSeries(
+      media,
+      safePage === 1 && items.length < 4,
+      'Populaire'
+    );
+    if (mapped) items.push(mapped);
+  }
+
+  if (items.length > 0) {
+    aniListDiscoverPagesCache.set(safePage, {
+      expiresAt: Date.now() + 15 * 60 * 1000,
+      items,
+      totalPages,
+    });
+  }
+  return { items, totalPages };
+}
+
+async function fetchAniListSearchAnime(query: string): Promise<AnimeSeries[]> {
+  if (query.trim().length < 2) return [];
+  const data = await queryAniListGraphQl(
+    ANILIST_PAGE_QUERY,
+    { page: 1, perPage: 14, search: query.trim() },
+    5000
+  );
+  const pageObj =
+    data?.Page && typeof data.Page === 'object'
+      ? (data.Page as Record<string, unknown>)
+      : null;
+  const mediaList = Array.isArray(pageObj?.media)
+    ? (pageObj?.media as Array<Record<string, unknown>>)
+    : [];
+  const items: AnimeSeries[] = [];
+  for (const media of mediaList) {
+    const mapped = aniListRecordToAnimeSeries(media, false, 'Catalogue');
+    if (mapped) items.push(mapped);
+    if (items.length >= 12) break;
+  }
+  return items;
+}
+
+async function enrichWithAniList(seriesList: AnimeSeries[]): Promise<AnimeSeries[]> {
+  const needsEnrich = seriesList.filter((item) => !item.posterUrl);
+  if (needsEnrich.length === 0) return seriesList;
+
+  const byId = new Map<string, AnimeSeries>();
+  await Promise.all(
+    needsEnrich.slice(0, 10).map(async (item) => {
+      const hits = await fetchAniListSearchAnime(item.title);
+      const hit = hits[0];
+      if (hit && hit.posterUrl) {
+        byId.set(item.id, {
+          ...item,
+          posterUrl: hit.posterUrl,
+          backdropUrl: item.backdropUrl || hit.backdropUrl || hit.posterUrl,
+          originalTitle: item.originalTitle || hit.originalTitle,
+          synopsis:
+            item.synopsis && !item.synopsis.startsWith('Série ')
+              ? item.synopsis
+              : hit.synopsis,
+          rating: item.rating || hit.rating,
+          genres: item.genres.length > 0 ? item.genres : hit.genres,
+        });
+      }
+    })
+  );
+
+  return seriesList.map((item) => byId.get(item.id) || item);
+}
+
+async function lookupAnimeTitleAliases(series: {
+  id?: string;
+  slug?: string;
+  title: string;
+  originalTitle?: string;
+}): Promise<string[]> {
+  const cacheKey = (series.id || series.slug || series.title).trim().toLowerCase();
+  if (!cacheKey) return [];
+  const cached = aniListAliasesCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.aliases;
+  }
+
+  const cleanSearch = series.title
+    .replace(/\b(?:saison|season|part|partie)\s*\d+\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanSearch.length < 2 || !hasLatinLetters(cleanSearch)) {
+    return [];
+  }
+
+  const query = `
+query ($search: String) {
+  Media(type: ANIME, search: $search, sort: SEARCH_MATCH) {
+    title {
+      romaji
+      english
+    }
+    synonyms
+  }
+}`;
+  const data = await queryAniListGraphQl(query, { search: cleanSearch }, 3800);
+  const media =
+    data?.Media && typeof data.Media === 'object'
+      ? (data.Media as Record<string, unknown>)
+      : null;
+  if (!media) {
+    aniListAliasesCache.set(cacheKey, {
+      expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+      aliases: [],
+    });
+    return [];
+  }
+
+  const titleObj =
+    media.title && typeof media.title === 'object'
+      ? (media.title as Record<string, unknown>)
+      : {};
+  const synonyms = Array.isArray(media.synonyms)
+    ? (media.synonyms as unknown[]).filter((s): s is string => typeof s === 'string')
+    : [];
+  const collected = Array.from(
+    new Set(
+      [
+        typeof titleObj.romaji === 'string' ? titleObj.romaji.trim() : '',
+        typeof titleObj.english === 'string' ? titleObj.english.trim() : '',
+        ...synonyms.map((s) => s.trim()),
+      ].filter((a) => a.length >= 2 && hasLatinLetters(a))
+    )
+  ).slice(0, 6);
+
+  registerAniListAliases([series.id, series.slug, series.title], collected);
+  if (collected.length === 0) {
+    aniListAliasesCache.set(cacheKey, {
+      expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+      aliases: [],
+    });
+  }
+  return collected;
+}
+
 const discoveredAsidsByBaseCache = new Map<string, { expiresAt: number; ids: string[] }>();
 
 async function getSource1Asids(baseUrlOverride?: string): Promise<string[]> {
@@ -930,6 +1253,7 @@ interface Source1SearchResult {
   ajaxStatus: number;
   fallbackUsed: boolean;
   antiBotBlocked: boolean;
+  transientError: boolean;
 }
 
 async function fetchLiveSource1Search(
@@ -938,7 +1262,14 @@ async function fetchLiveSource1Search(
 ): Promise<Source1SearchResult> {
   const s1Base = (baseUrlOverride || getEffectivePrimaryUrlForEngine('source1')).replace(/\/+$/, '');
   if (!s1Base || !query.trim()) {
-    return { entries: [], asidsTried: [], ajaxStatus: 0, fallbackUsed: false, antiBotBlocked: false };
+    return {
+      entries: [],
+      asidsTried: [],
+      ajaxStatus: 0,
+      fallbackUsed: false,
+      antiBotBlocked: false,
+      transientError: false,
+    };
   }
 
   const trimmed = query.trim();
@@ -947,6 +1278,7 @@ async function fetchLiveSource1Search(
   const seenSlugs = new Set<string>();
   let lastStatus = 0;
   let antiBotBlocked = false;
+  let transientError = false;
 
   const pushUnique = (items: RawMadaraEntry[]) => {
     for (const item of items) {
@@ -981,11 +1313,14 @@ async function fetchLiveSource1Search(
           antiBotBlocked = true;
           return;
         }
+        if (!res.ok && (res.status >= 500 || res.status === 429)) {
+          transientError = true;
+        }
         if (res.ok) {
           pushUnique(parseAjaxSearchProResponse(raw, s1Base));
         }
       } catch {
-        // Ignore single asid failure
+        transientError = true;
       }
     })
   );
@@ -1008,25 +1343,75 @@ async function fetchLiveSource1Search(
         body: mangaBody.toString(),
       });
       lastStatus = mangaRes.status || lastStatus;
-      if (mangaRes.ok) {
-        pushUnique(parseMadaraSearchHtml(await mangaRes.text(), s1Base));
+      const mangaText = await mangaRes.text();
+      if (detectAntiBotChallenge(mangaRes.status, mangaText)) {
+        antiBotBlocked = true;
+      } else if (mangaRes.ok) {
+        pushUnique(parseMadaraSearchHtml(mangaText, s1Base));
+      } else if (mangaRes.status >= 500 || mangaRes.status === 429) {
+        transientError = true;
       }
     } catch {
-      // Ignore fallback error
+      transientError = true;
     }
   }
 
   if (combined.length === 0 && !antiBotBlocked) {
     fallbackUsed = true;
+    const htmlSearchUrls = [
+      `${s1Base}/?s=${encodeURIComponent(trimmed)}&post_type=wp-manga`,
+      `${s1Base}/?s=${encodeURIComponent(trimmed)}`,
+      `${s1Base}/anime/?s=${encodeURIComponent(trimmed)}`,
+    ];
+    for (const searchUrl of htmlSearchUrls) {
+      if (combined.length > 0 || antiBotBlocked) break;
+      try {
+        const htmlRes = await fetchWithTimeout(searchUrl, { headers: { Referer: `${s1Base}/` } });
+        lastStatus = htmlRes.status || lastStatus;
+        const html = await htmlRes.text();
+        if (detectAntiBotChallenge(htmlRes.status, html)) {
+          antiBotBlocked = true;
+          break;
+        }
+        if (htmlRes.ok) {
+          pushUnique(parseMadaraSearchHtml(html, s1Base));
+        } else if (htmlRes.status >= 500 || htmlRes.status === 429) {
+          transientError = true;
+        }
+      } catch {
+        transientError = true;
+      }
+    }
+  }
+
+  // WordPress REST API search fallback (/wp-json/wp/v2/search)
+  if (combined.length === 0 && !antiBotBlocked) {
+    fallbackUsed = true;
     try {
-      const searchUrl = `${s1Base}/?s=${encodeURIComponent(trimmed)}&post_type=wp-manga`;
-      const htmlRes = await fetchWithTimeout(searchUrl, { headers: { Referer: `${s1Base}/` } });
-      lastStatus = htmlRes.status || lastStatus;
-      if (htmlRes.ok) {
-        pushUnique(parseMadaraSearchHtml(await htmlRes.text(), s1Base));
+      const restUrl = `${s1Base}/wp-json/wp/v2/search?search=${encodeURIComponent(trimmed)}&per_page=15`;
+      const restRes = await fetchWithTimeout(restUrl, { headers: { Referer: `${s1Base}/` } }, 5000);
+      lastStatus = restRes.status || lastStatus;
+      if (restRes.ok) {
+        const restJson = (await restRes.json()) as Array<{ title?: string; url?: string }>;
+        if (Array.isArray(restJson)) {
+          const restEntries: RawMadaraEntry[] = [];
+          for (const row of restJson) {
+            const href = typeof row.url === 'string' ? row.url.trim() : '';
+            const title = typeof row.title === 'string' ? row.title.replace(/<[^>]+>/g, '').trim() : '';
+            const slugMatch = href.match(/\/anime\/([^/?#]+)\/?/i);
+            if (slugMatch?.[1] && title) {
+              restEntries.push({
+                slug: slugMatch[1].toLowerCase(),
+                title,
+                path: `/anime/${slugMatch[1].toLowerCase()}/`,
+              });
+            }
+          }
+          pushUnique(restEntries);
+        }
       }
     } catch {
-      // Ignore HTML search fallback error
+      // Optional REST endpoint; do not overwrite transientError unless already set
     }
   }
 
@@ -1036,6 +1421,7 @@ async function fetchLiveSource1Search(
     ajaxStatus: lastStatus,
     fallbackUsed,
     antiBotBlocked,
+    transientError,
   };
 }
 
@@ -1072,14 +1458,15 @@ async function fetchLiveSource3Search(
   query: string,
   baseUrlOverride?: string,
   botSeed = 0
-): Promise<{ entries: RawMadaraEntry[]; antiBotBlocked: boolean }> {
+): Promise<{ entries: RawMadaraEntry[]; antiBotBlocked: boolean; transientError: boolean }> {
   const s3Base = (baseUrlOverride || getEffectivePrimaryUrlForEngine('source3')).replace(/\/+$/, '');
   if (!s3Base || !query.trim()) {
-    return { entries: [], antiBotBlocked: false };
+    return { entries: [], antiBotBlocked: false, transientError: false };
   }
   const trimmed = query.trim();
   const entries: RawMadaraEntry[] = [];
   const seen = new Set<string>();
+  let transientError = false;
   const addItems = (items: RawMadaraEntry[]) => {
     for (const item of items) {
       const k = item.slug.toLowerCase();
@@ -1092,7 +1479,7 @@ async function fetchLiveSource3Search(
 
   const nonceRes = await getSource3MdthemeNonce(s3Base, botSeed);
   if (nonceRes.antiBotBlocked) {
-    return { entries: [], antiBotBlocked: true };
+    return { entries: [], antiBotBlocked: true, transientError: false };
   }
 
   if (nonceRes.nonce) {
@@ -1113,38 +1500,48 @@ async function fetchLiveSource3Search(
       const raw = await res.text();
       if (detectAntiBotChallenge(res.status, raw)) {
         markSourceAntiBot('source3', res.status);
-        return { entries: [], antiBotBlocked: true };
+        return { entries: [], antiBotBlocked: true, transientError: false };
       }
       if (res.ok) {
         addItems(Source3Parser.parseSearchResults(raw, s3Base));
+      } else if (res.status >= 500 || res.status === 429) {
+        transientError = true;
       }
     } catch {
-      // Fallback to HTML /recherche/
+      transientError = true;
     }
   }
 
   if (entries.length === 0) {
-    try {
-      const searchUrl = `${s3Base}/recherche/?s=${encodeURIComponent(trimmed)}`;
-      const res = await fetchWithTimeout(
-        searchUrl,
-        { headers: pickStealthHeaders(botSeed + 1, `${s3Base}/`) },
-        6500
-      );
-      const html = await res.text();
-      if (detectAntiBotChallenge(res.status, html)) {
-        markSourceAntiBot('source3', res.status);
-        return { entries: [], antiBotBlocked: true };
+    const htmlUrls = [
+      `${s3Base}/recherche/?s=${encodeURIComponent(trimmed)}`,
+      `${s3Base}/?s=${encodeURIComponent(trimmed)}`,
+    ];
+    for (const searchUrl of htmlUrls) {
+      if (entries.length > 0) break;
+      try {
+        const res = await fetchWithTimeout(
+          searchUrl,
+          { headers: pickStealthHeaders(botSeed + 1, `${s3Base}/`) },
+          6500
+        );
+        const html = await res.text();
+        if (detectAntiBotChallenge(res.status, html)) {
+          markSourceAntiBot('source3', res.status);
+          return { entries: [], antiBotBlocked: true, transientError: false };
+        }
+        if (res.ok) {
+          addItems(Source3Parser.parseSearchResults(html, s3Base));
+        } else if (res.status >= 500 || res.status === 429) {
+          transientError = true;
+        }
+      } catch {
+        transientError = true;
       }
-      if (res.ok) {
-        addItems(Source3Parser.parseSearchResults(html, s3Base));
-      }
-    } catch {
-      // Ignore HTML search fallback error
     }
   }
 
-  return { entries, antiBotBlocked: false };
+  return { entries, antiBotBlocked: false, transientError };
 }
 
 interface SourceCatalogIndexItem {
@@ -1321,9 +1718,38 @@ async function getSyncedCatalog(
     registerSeries(item);
   }
 
-  // Merge all TMDB Discover pages (up to requested tmdbPages)
+  // Merge all TMDB Discover pages (primary) or live AniList pages (when TMDB_API_KEY absent or unavailable)
   const clampedPages = Math.max(1, Math.min(MAX_TMDB_DISCOVER_PAGES, Math.floor(tmdbPages || 3)));
   let tmdbTotalPages = 0;
+  let loadedDiscoverCount = 0;
+
+  const mergeDiscoverItems = (pageItems: AnimeSeries[]) => {
+    for (const item of pageItems) {
+      const titleKey = normalizeSearchText(item.title);
+      if (
+        (item.tmdbId && seenTmdbIds.has(item.tmdbId)) ||
+        seenSlugs.has(item.slug.toLowerCase()) ||
+        seenTitles.has(titleKey)
+      ) {
+        continue;
+      }
+      const cachedOverride = dynamicSeriesCache.get(item.id);
+      const toAdd = cachedOverride
+        ? {
+            ...cachedOverride,
+            posterUrl: cachedOverride.posterUrl || item.posterUrl,
+            backdropUrl: cachedOverride.backdropUrl || item.backdropUrl,
+            originalTitle: cachedOverride.originalTitle || item.originalTitle,
+          }
+        : item;
+      dynamicSeriesCache.set(toAdd.id, toAdd);
+      tmdbSeriesCache.set(toAdd.id, toAdd);
+      registerSeries(toAdd);
+      list.push(toAdd);
+      loadedDiscoverCount++;
+    }
+  };
+
   if (TMDB_API_KEY) {
     const pageNumbers = Array.from({ length: clampedPages }, (_, i) => i + 1);
     const pageResults = await Promise.all(pageNumbers.map((p) => fetchTmdbDiscoverPage(p)));
@@ -1331,21 +1757,19 @@ async function getSyncedCatalog(
       if (pageRes.totalPages > tmdbTotalPages) {
         tmdbTotalPages = pageRes.totalPages;
       }
-      for (const item of pageRes.items) {
-        const titleKey = normalizeSearchText(item.title);
-        if (
-          (item.tmdbId && seenTmdbIds.has(item.tmdbId)) ||
-          seenSlugs.has(item.slug.toLowerCase()) ||
-          seenTitles.has(titleKey)
-        ) {
-          continue;
-        }
-        const cachedOverride = dynamicSeriesCache.get(item.id);
-        const toAdd = cachedOverride || item;
-        dynamicSeriesCache.set(toAdd.id, toAdd);
-        registerSeries(toAdd);
-        list.push(toAdd);
+      mergeDiscoverItems(pageRes.items);
+    }
+  }
+
+  // Fallback to live AniList anime catalog when TMDB_API_KEY is not configured or returned nothing
+  if (loadedDiscoverCount === 0) {
+    const pageNumbers = Array.from({ length: clampedPages }, (_, i) => i + 1);
+    const aniResults = await Promise.all(pageNumbers.map((p) => fetchAniListDiscoverPage(p)));
+    for (const pageRes of aniResults) {
+      if (pageRes.totalPages > tmdbTotalPages) {
+        tmdbTotalPages = pageRes.totalPages;
       }
+      mergeDiscoverItems(pageRes.items);
     }
   }
 
@@ -1360,6 +1784,7 @@ async function getSyncedCatalog(
   const dedupedSlots = getDeduplicatedActiveSlots();
   if (dedupedSlots.length > 0) {
     const sourceIndexed = await fetchSourceCatalogIndex().catch(() => []);
+    const newStubs: AnimeSeries[] = [];
     for (const srcItem of sourceIndexed) {
       const existing = list.find(
         (item) =>
@@ -1401,8 +1826,8 @@ async function getSyncedCatalog(
         year: new Date().getFullYear(),
         rating: 8.2,
         genres: ['Animation', 'Série'],
-        posterUrl: srcItem.posterUrl || '/src/assets/images/poster_shadow_monarch_1795864610743.jpg',
-        backdropUrl: '/src/assets/images/hero_soul_horizon_1795864609400.jpg',
+        posterUrl: srcItem.posterUrl || '',
+        backdropUrl: srcItem.posterUrl || '',
         accentHue: '#F97316',
         hasVf: srcItem.hasVf,
         hasVostfr: srcItem.hasVostfr,
@@ -1419,9 +1844,18 @@ async function getSyncedCatalog(
         latestEpisodeLabel: srcItem.hasVf ? 'VF disponible' : 'VOSTFR disponible',
         sourceSynced: true,
       };
-      registerSeries(stub);
-      dynamicSeriesCache.set(stub.id, stub);
-      list.push(stub);
+      newStubs.push(stub);
+    }
+
+    if (newStubs.length > 0) {
+      const head = newStubs.slice(0, 12);
+      const tmdbEnriched = TMDB_API_KEY ? await enrichWithTmdb(head) : head;
+      const finalHead = await enrichWithAniList(tmdbEnriched);
+      for (const stub of [...finalHead, ...newStubs.slice(12)]) {
+        registerSeries(stub);
+        dynamicSeriesCache.set(stub.id, stub);
+        list.push(stub);
+      }
     }
   }
 
@@ -1436,7 +1870,11 @@ async function getSyncedCatalog(
           return { origin: slot.slotKey, entries: r.entries };
         }
         if (slot.effectiveEngine === 'source2') {
-          const r = await fetchLiveSource2Search(searchQuery, slot.baseUrl);
+          const r = await fetchLiveSource2Search(
+            searchQuery,
+            slot.baseUrl,
+            getSource2ExtraHeaders(slot.baseUrl)
+          );
           return { origin: slot.slotKey, entries: r.entries };
         }
         const r = await fetchLiveSource3Search(searchQuery, slot.baseUrl);
@@ -1444,11 +1882,11 @@ async function getSyncedCatalog(
       })
     );
 
-    const registerLiveMatches = (
+    const registerLiveMatches = async (
       rawEntries: RawMadaraEntry[],
       origin: 'source1' | 'source2' | 'source3'
     ): Promise<void> => {
-      if (rawEntries.length === 0) return Promise.resolve();
+      if (rawEntries.length === 0) return;
       const mergedLive = mergeVfVostfrSeries(rawEntries);
       const toEnrich: AnimeSeries[] = [];
 
@@ -1515,7 +1953,7 @@ async function getSyncedCatalog(
               rating: 8.2,
               genres: ['Animation', 'Série'],
               posterUrl: live.posterUrl || '',
-              backdropUrl: '/src/assets/images/hero_soul_horizon_1795864609400.jpg',
+              backdropUrl: live.posterUrl || '',
               accentHue: '#F97316',
               hasVf: live.hasVf,
               hasVostfr: live.hasVostfr,
@@ -1543,15 +1981,16 @@ async function getSyncedCatalog(
       }
 
       if (toEnrich.length > 0) {
-        return enrichWithTmdb(toEnrich.slice(0, 12)).then((enrichedLive) => {
-          for (const item of [...enrichedLive, ...toEnrich.slice(12)]) {
-            tmdbSeriesCache.set(item.id, item);
-            dynamicSeriesCache.set(item.id, item);
-            list.unshift(item);
-          }
-        });
+        const tmdbStep = TMDB_API_KEY
+          ? await enrichWithTmdb(toEnrich.slice(0, 12))
+          : toEnrich.slice(0, 12);
+        const enrichedLive = await enrichWithAniList(tmdbStep);
+        for (const item of [...enrichedLive, ...toEnrich.slice(12)]) {
+          tmdbSeriesCache.set(item.id, item);
+          dynamicSeriesCache.set(item.id, item);
+          list.unshift(item);
+        }
       }
-      return Promise.resolve();
     };
 
     const regTasks: Array<Promise<void>> = [];
@@ -1563,10 +2002,14 @@ async function getSyncedCatalog(
     await Promise.all(regTasks);
   }
 
-  // Enrich search results with TMDB Japanese animation hits not yet in the list
-  if (TMDB_API_KEY && searchQuery.trim().length >= 2) {
-    const tmdbHits = await fetchTmdbSearchAnime(searchQuery);
-    for (const hit of tmdbHits) {
+  // Enrich search results with TMDB Japanese animation hits (or AniList fallback) not yet in the list
+  if (searchQuery.trim().length >= 2) {
+    const metadataHits = TMDB_API_KEY
+      ? await fetchTmdbSearchAnime(searchQuery)
+      : await fetchAniListSearchAnime(searchQuery);
+    const effectiveHits =
+      metadataHits.length > 0 ? metadataHits : await fetchAniListSearchAnime(searchQuery);
+    for (const hit of effectiveHits) {
       const titleKey = normalizeSearchText(hit.title);
       if (
         (hit.tmdbId && seenTmdbIds.has(hit.tmdbId)) ||
@@ -1577,6 +2020,7 @@ async function getSyncedCatalog(
       }
       registerSeries(hit);
       dynamicSeriesCache.set(hit.id, hit);
+      tmdbSeriesCache.set(hit.id, hit);
       liveMatchedIds.add(hit.id);
       list.push(hit);
     }
@@ -1591,6 +2035,7 @@ async function getSyncedCatalog(
       if (id) storedAnimeIds.add(id);
     }
   }
+  const storedStubsToAdd: AnimeSeries[] = [];
   for (const [k, avail] of Object.entries(memSnap.availability)) {
     const id = (avail.animeId || k).trim().toLowerCase();
     if (!id) continue;
@@ -1605,8 +2050,8 @@ async function getSyncedCatalog(
       year: new Date().getFullYear(),
       rating: 8.3,
       genres: ['Animation', 'Série'],
-      posterUrl: '/src/assets/images/poster_shadow_monarch_1795864610743.jpg',
-      backdropUrl: '/src/assets/images/hero_soul_horizon_1795864609400.jpg',
+      posterUrl: '',
+      backdropUrl: '',
       accentHue: '#F97316',
       hasVf: (avail.vfEpisodesCount || 0) > 0,
       hasVostfr: (avail.vostfrEpisodesCount || 0) > 0 || (avail.vfEpisodesCount || 0) === 0,
@@ -1627,8 +2072,16 @@ async function getSyncedCatalog(
       sourceSynced: true,
       seasonsCount: avail.seasonsCount,
     };
-    registerSeries(stub);
-    list.push(stub);
+    storedStubsToAdd.push(stub);
+  }
+  if (storedStubsToAdd.length > 0) {
+    const head = storedStubsToAdd.slice(0, 8);
+    const tmdbStep = TMDB_API_KEY ? await enrichWithTmdb(head) : head;
+    const finalHead = await enrichWithAniList(tmdbStep);
+    for (const stub of [...finalHead, ...storedStubsToAdd.slice(8)]) {
+      registerSeries(stub);
+      list.push(stub);
+    }
   }
 
   const mergedWithOverrides = mergeOverridesIntoCatalog(list, memoryStore.getOverrides());
@@ -1705,7 +2158,7 @@ async function fetchSeriesEpisodesFromSource1(
 ): Promise<CachedEpisodeMap & { matchedPath?: string }> {
   const s1Base = (baseUrlOverride || getEffectivePrimaryUrlForEngine('source1')).replace(/\/+$/, '');
   if (!s1Base) {
-    return { expiresAt: 0, episodes: [], httpStatus: 0, antiBotBlocked: false };
+    return { expiresAt: 0, episodes: [], httpStatus: 0, antiBotBlocked: false, transientError: false };
   }
   const cacheKey = `s1:${s1Base}:${series.id}:s${seasonNumber}:${lang}`;
   const cached = seriesEpisodeCache.get(cacheKey);
@@ -1729,8 +2182,14 @@ async function fetchSeriesEpisodesFromSource1(
   }
 
   let lastStatus = 0;
-  for (const basePath of candidatePaths.slice(0, 6)) {
-    const seriesUrl = `${s1Base}${basePath}`;
+  let transientError = false;
+
+  const trySeriesPagePath = async (
+    basePath: string
+  ): Promise<(CachedEpisodeMap & { matchedPath?: string }) | null> => {
+    const cleanRel = basePath.startsWith('/') ? basePath : `/${basePath}`;
+    const normRel = cleanRel.endsWith('/') ? cleanRel : `${cleanRel}/`;
+    const seriesUrl = `${s1Base}${normRel}`;
     try {
       const res = await fetchWithTimeout(
         seriesUrl,
@@ -1746,11 +2205,15 @@ async function fetchSeriesEpisodesFromSource1(
           episodes: [],
           httpStatus: res.status,
           antiBotBlocked: true,
+          transientError: false,
         };
         seriesEpisodeCache.set(cacheKey, entry);
         return entry;
       }
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (res.status >= 500 || res.status === 429) transientError = true;
+        return null;
+      }
 
       let episodes = parseMadaraEpisodesHtml(html);
       if (episodes.length <= 1) {
@@ -1798,29 +2261,84 @@ async function fetchSeriesEpisodesFromSource1(
         }
       }
       if (episodes.length > 0) {
-        if (lang === 'VF') series.vfPath = basePath;
-        else series.vostfrPath = basePath;
+        if (lang === 'VF') series.vfPath = normRel;
+        else series.vostfrPath = normRel;
         const entry: CachedEpisodeMap = {
           expiresAt: Date.now() + 10 * 60 * 1000,
           episodes,
           httpStatus: res.status,
           antiBotBlocked: false,
+          transientError: false,
         };
         seriesEpisodeCache.set(cacheKey, entry);
-        return { ...entry, matchedPath: basePath };
+        return { ...entry, matchedPath: normRel };
       }
     } catch {
-      // Try next candidate slug path
+      transientError = true;
+    }
+    return null;
+  };
+
+  for (const basePath of candidatePaths.slice(0, 8)) {
+    const hit = await trySeriesPagePath(basePath);
+    if (hit) return hit;
+  }
+
+  // Fallback: live multi-variant search on Source 1 when direct slug probing misses
+  for (const q of buildSearchQueryVariants(series).slice(0, 3)) {
+    const searchRes = await fetchLiveSource1Search(q, s1Base).catch(() => ({
+      entries: [] as RawMadaraEntry[],
+      asidsTried: [] as string[],
+      ajaxStatus: 0,
+      fallbackUsed: false,
+      antiBotBlocked: false,
+      transientError: true,
+    }));
+    if (searchRes.antiBotBlocked) {
+      const blocked: CachedEpisodeMap = {
+        expiresAt: Date.now() + 2 * 60 * 1000,
+        episodes: [],
+        httpStatus: searchRes.ajaxStatus || 403,
+        antiBotBlocked: true,
+        transientError: false,
+      };
+      seriesEpisodeCache.set(cacheKey, blocked);
+      return blocked;
+    }
+    if (searchRes.transientError) transientError = true;
+    if (searchRes.entries.length > 0) {
+      const bestRaw = findBestCatalogMatch(searchRes.entries, series, { minScore: 25 });
+      if (bestRaw) {
+        const merged = mergeVfVostfrSeries(searchRes.entries);
+        const matched =
+          merged.find(
+            (m) =>
+              m.vfPath === bestRaw.path ||
+              m.vostfrPath === bestRaw.path ||
+              m.baseSlug === bestRaw.slug
+          ) || merged[0];
+        const chosenPath =
+          lang === 'VF'
+            ? matched?.vfPath || (bestRaw.path.endsWith('-vf/') ? bestRaw.path : undefined)
+            : matched?.vostfrPath || bestRaw.path;
+        if (chosenPath) {
+          const hit = await trySeriesPagePath(chosenPath);
+          if (hit) return hit;
+        }
+      }
     }
   }
 
   const missEntry: CachedEpisodeMap = {
-    expiresAt: Date.now() + 60 * 1000,
+    expiresAt: Date.now() + (transientError ? 10 * 1000 : 60 * 1000),
     episodes: [],
     httpStatus: lastStatus,
     antiBotBlocked: false,
+    transientError,
   };
-  seriesEpisodeCache.set(cacheKey, missEntry);
+  if (!transientError) {
+    seriesEpisodeCache.set(cacheKey, missEntry);
+  }
   return missEntry;
 }
 
@@ -2893,12 +3411,14 @@ async function discoverSource2AllSeasonsFromRoot(
 ): Promise<{
   seasonsByNumber: Map<number, { vfUrl?: string; vostfrUrl?: string; label: string }>;
   antiBotBlocked: boolean;
+  transientError: boolean;
 }> {
   const seasonsByNumber = new Map<number, { vfUrl?: string; vostfrUrl?: string; label: string }>();
   const s2Base = (baseUrlOverride || getEffectivePrimaryUrlForEngine('source2')).replace(/\/+$/, '');
-  if (!s2Base) return { seasonsByNumber, antiBotBlocked: false };
+  if (!s2Base) return { seasonsByNumber, antiBotBlocked: false, transientError: false };
+  let transientError = false;
 
-  for (const cand of buildSlugCandidates(series).slice(0, 2)) {
+  for (const cand of buildSlugCandidates(series).slice(0, 4)) {
     const rootUrl = `${s2Base}/catalogue/${cand}/`;
     try {
       const rootRes = await fetchWithTimeout(
@@ -2906,11 +3426,14 @@ async function discoverSource2AllSeasonsFromRoot(
         { headers: pickStealthHeaders(botSeed, `${s2Base}/`) },
         5500
       );
-      if (!rootRes.ok) continue;
+      if (!rootRes.ok) {
+        if (rootRes.status >= 500 || rootRes.status === 429) transientError = true;
+        continue;
+      }
       const rootHtml = await rootRes.text();
       if (detectAntiBotChallenge(rootRes.status, rootHtml)) {
         markSourceAntiBot('source2', rootRes.status);
-        return { seasonsByNumber, antiBotBlocked: true };
+        return { seasonsByNumber, antiBotBlocked: true, transientError: false };
       }
 
       const vfLinks = Source2Parser.parseSeasonLinksWithNumbers(rootHtml, rootUrl, 'VF');
@@ -2927,11 +3450,11 @@ async function discoverSource2AllSeasonsFromRoot(
       }
       if (seasonsByNumber.size > 0) break;
     } catch {
-      // Try next slug candidate
+      transientError = true;
     }
   }
 
-  return { seasonsByNumber, antiBotBlocked: false };
+  return { seasonsByNumber, antiBotBlocked: false, transientError };
 }
 
 async function fetchSeriesEpisodesFromSource2(
@@ -2946,10 +3469,11 @@ async function fetchSeriesEpisodesFromSource2(
   pageUrl: string;
   pageHtml: string;
   antiBotBlocked: boolean;
+  transientError?: boolean;
 }> {
   const s2Base = (baseUrlOverride || getEffectivePrimaryUrlForEngine('source2')).replace(/\/+$/, '');
   if (!s2Base) {
-    return { episodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: false };
+    return { episodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: false, transientError: false };
   }
 
   const safeSeason = Number.isFinite(seasonNumber) && seasonNumber >= 1 ? Math.floor(seasonNumber) : 1;
@@ -2960,6 +3484,8 @@ async function fetchSeriesEpisodesFromSource2(
       return cached;
     }
   }
+
+  let transientError = false;
 
   const loadSeasonUrl = async (pageUrl: string) => {
     const res = await fetchWithTimeout(
@@ -2972,7 +3498,10 @@ async function fetchSeriesEpisodesFromSource2(
       markSourceAntiBot('source2', res.status);
       return { episodes: [], pageUrl, pageHtml: '', antiBotBlocked: true };
     }
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status >= 500 || res.status === 429) transientError = true;
+      return null;
+    }
 
     let episodes = Source2Parser.parseEpisodes(html, pageUrl);
     let combinedHtml = html;
@@ -2990,7 +3519,40 @@ async function fetchSeriesEpisodesFromSource2(
       }
     }
     if (episodes.length > 0) {
-      return { episodes, pageUrl, pageHtml: combinedHtml, antiBotBlocked: false };
+      return { episodes, pageUrl, pageHtml: combinedHtml, antiBotBlocked: false, transientError: false };
+    }
+    return null;
+  };
+
+  const loadRootUrl = async (rootUrl: string) => {
+    const rootRes = await fetchWithTimeout(
+      rootUrl,
+      { headers: pickStealthHeaders(botSeed, `${s2Base}/`) },
+      5500
+    );
+    if (!rootRes.ok) {
+      if (rootRes.status >= 500 || rootRes.status === 429) transientError = true;
+      return null;
+    }
+    const rootHtml = await rootRes.text();
+    if (detectAntiBotChallenge(rootRes.status, rootHtml)) {
+      markSourceAntiBot('source2', rootRes.status);
+      return { episodes: [], pageUrl: rootUrl, pageHtml: '', antiBotBlocked: true };
+    }
+    const numberedSeasons = Source2Parser.parseSeasonLinksWithNumbers(rootHtml, rootUrl, lang);
+    const matchingSeasonLinks = numberedSeasons
+      .filter((s) => s.seasonNumber === safeSeason)
+      .map((s) => s.url);
+    const fallbackLinks =
+      matchingSeasonLinks.length > 0
+        ? matchingSeasonLinks
+        : safeSeason === 1
+        ? Source2Parser.parseSeasonLinks(rootHtml, rootUrl, lang)
+        : [];
+    for (const sUrl of fallbackLinks.slice(0, 3)) {
+      const hit = await loadSeasonUrl(sUrl);
+      if (hit?.antiBotBlocked) return hit;
+      if (hit && hit.episodes.length > 0) return hit;
     }
     return null;
   };
@@ -3017,37 +3579,63 @@ async function fetchSeriesEpisodesFromSource2(
         return hit;
       }
     } catch {
-      // Try next Source 2 path pattern
+      transientError = true;
     }
   }
 
   // Fallback: inspect `/catalogue/<slug>/` root page to discover season links
-  for (const cand of buildSlugCandidates(series).slice(0, 2)) {
+  for (const cand of buildSlugCandidates(series).slice(0, 4)) {
     const rootUrl = `${s2Base}/catalogue/${cand}/`;
     try {
-      const rootRes = await fetchWithTimeout(
-        rootUrl,
-        { headers: pickStealthHeaders(botSeed, `${s2Base}/`) },
-        5500
-      );
-      if (!rootRes.ok) continue;
-      const rootHtml = await rootRes.text();
-      if (detectAntiBotChallenge(rootRes.status, rootHtml)) {
-        markSourceAntiBot('source2', rootRes.status);
-        return { episodes: [], pageUrl: rootUrl, pageHtml: '', antiBotBlocked: true };
+      const hit = await loadRootUrl(rootUrl);
+      if (hit?.antiBotBlocked) {
+        source2EpisodeCache.set(cacheKey, { ...hit, expiresAt: Date.now() + 2 * 60 * 1000 });
+        return hit;
       }
-      const numberedSeasons = Source2Parser.parseSeasonLinksWithNumbers(rootHtml, rootUrl, lang);
-      const matchingSeasonLinks = numberedSeasons
-        .filter((s) => s.seasonNumber === safeSeason)
-        .map((s) => s.url);
-      const fallbackLinks =
-        matchingSeasonLinks.length > 0
-          ? matchingSeasonLinks
-          : safeSeason === 1
-          ? Source2Parser.parseSeasonLinks(rootHtml, rootUrl, lang)
-          : [];
-      for (const sUrl of fallbackLinks.slice(0, 3)) {
-        const hit = await loadSeasonUrl(sUrl);
+      if (hit && hit.episodes.length > 0) {
+        try {
+          const relPath = new URL(hit.pageUrl).pathname;
+          if (safeSeason === 1) {
+            if (lang === 'VF') series.source2VfPath = relPath;
+            else series.source2VostfrPath = relPath;
+          }
+        } catch {
+          // Ignore URL parse error
+        }
+        source2EpisodeCache.set(cacheKey, { ...hit, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return hit;
+      }
+    } catch {
+      transientError = true;
+    }
+  }
+
+  // Fallback: live search on Source 2 using Latin/Romaji variants
+  for (const q of buildSearchQueryVariants(series).slice(0, 3)) {
+    const searchRes = await fetchLiveSource2Search(
+      q,
+      s2Base,
+      getSource2ExtraHeaders(s2Base, botSeed)
+    ).catch(() => ({
+      entries: [] as RawMadaraEntry[],
+      antiBotBlocked: false,
+      transientError: true,
+    }));
+    if (searchRes.antiBotBlocked) {
+      const blocked = { episodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: true };
+      source2EpisodeCache.set(cacheKey, { ...blocked, expiresAt: Date.now() + 2 * 60 * 1000 });
+      return blocked;
+    }
+    if (searchRes.transientError) transientError = true;
+    if (searchRes.entries.length > 0) {
+      const bestRaw = findBestCatalogMatch(searchRes.entries, series, { minScore: 25 });
+      if (bestRaw?.path) {
+        const foundUrl = bestRaw.path.startsWith('http')
+          ? bestRaw.path
+          : `${s2Base}${bestRaw.path.startsWith('/') ? '' : '/'}${bestRaw.path}`;
+        const hit =
+          (await loadSeasonUrl(foundUrl).catch(() => null)) ||
+          (await loadRootUrl(foundUrl).catch(() => null));
         if (hit && hit.episodes.length > 0) {
           try {
             const relPath = new URL(hit.pageUrl).pathname;
@@ -3062,13 +3650,13 @@ async function fetchSeriesEpisodesFromSource2(
           return hit;
         }
       }
-    } catch {
-      // Ignore root inspection failure
     }
   }
 
-  const empty = { episodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: false };
-  source2EpisodeCache.set(cacheKey, { ...empty, expiresAt: Date.now() + 60 * 1000 });
+  const empty = { episodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: false, transientError };
+  if (!transientError) {
+    source2EpisodeCache.set(cacheKey, { ...empty, expiresAt: Date.now() + 60 * 1000 });
+  }
   return empty;
 }
 
@@ -3520,10 +4108,18 @@ async function fetchSeriesEpisodesFromSource3(
   pageUrl: string;
   pageHtml: string;
   antiBotBlocked: boolean;
+  transientError?: boolean;
 }> {
   const s3Base = (baseUrlOverride || getEffectivePrimaryUrlForEngine('source3')).replace(/\/+$/, '');
   if (!s3Base) {
-    return { episodes: [], allEpisodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: false };
+    return {
+      episodes: [],
+      allEpisodes: [],
+      pageUrl: '',
+      pageHtml: '',
+      antiBotBlocked: false,
+      transientError: false,
+    };
   }
 
   const safeSeason = Number.isFinite(seasonNumber) && seasonNumber >= 1 ? Math.floor(seasonNumber) : 1;
@@ -3534,6 +4130,8 @@ async function fetchSeriesEpisodesFromSource3(
       return cached;
     }
   }
+
+  let transientError = false;
 
   const filterSeasonEpisodes = (allEps: Source3EpisodeOption[]): Source3EpisodeOption[] => {
     const exact = allEps.filter((e) => (e.seasonNumber || 1) === safeSeason);
@@ -3559,9 +4157,13 @@ async function fetchSeriesEpisodesFromSource3(
         pageUrl,
         pageHtml: '',
         antiBotBlocked: true,
+        transientError: false,
       };
     }
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status >= 500 || res.status === 429) transientError = true;
+      return null;
+    }
 
     const finalUrl = res.url || pageUrl;
     const allEpisodes = Source3Parser.parseEpisodes(html, finalUrl);
@@ -3579,6 +4181,7 @@ async function fetchSeriesEpisodesFromSource3(
         pageUrl: finalUrl,
         pageHtml: html,
         antiBotBlocked: false,
+        transientError: false,
       };
     }
     return null;
@@ -3596,13 +4199,13 @@ async function fetchSeriesEpisodesFromSource3(
       addCand(p.startsWith('http') ? p : `${s3Base}${p.startsWith('/') ? '' : '/'}${p}`);
     }
   }
-  for (const cand of buildSlugCandidates(series).slice(0, 4)) {
+  for (const cand of buildSlugCandidates(series).slice(0, 5)) {
     addCand(`${s3Base}/anime/${cand}/`);
     addCand(`${s3Base}/anime/${cand}-${lang === 'VF' ? 'vf' : 'vostfr'}/`);
     addCand(`${s3Base}/animes/${cand}/`);
   }
 
-  for (const candUrl of candidateUrls.slice(0, 6)) {
+  for (const candUrl of candidateUrls.slice(0, 8)) {
     try {
       const hit = await tryAnimePage(candUrl);
       if (hit?.antiBotBlocked) {
@@ -3615,18 +4218,16 @@ async function fetchSeriesEpisodesFromSource3(
         return hit;
       }
     } catch {
-      // Try next candidate URL
+      transientError = true;
     }
   }
 
-  // Fallback: Coflix live search (`mdtheme_live_search` / `/recherche/?s=`)
-  const searchQueries = Array.from(
-    new Set([series.originalTitle, series.title].filter((v): v is string => Boolean(v && v.trim())))
-  );
-  for (const q of searchQueries.slice(0, 2)) {
+  // Fallback: Coflix live search (`mdtheme_live_search` / `/recherche/?s=`) with Latin/Romaji variants
+  for (const q of buildSearchQueryVariants(series).slice(0, 3)) {
     const searchRes = await fetchLiveSource3Search(q, s3Base, botSeed).catch(() => ({
       entries: [] as RawMadaraEntry[],
       antiBotBlocked: false,
+      transientError: true,
     }));
     if (searchRes.antiBotBlocked) {
       const blocked = {
@@ -3635,12 +4236,14 @@ async function fetchSeriesEpisodesFromSource3(
         pageUrl: '',
         pageHtml: '',
         antiBotBlocked: true,
+        transientError: false,
       };
       source3EpisodeCache.set(cacheKey, { ...blocked, expiresAt: Date.now() + 2 * 60 * 1000 });
       return blocked;
     }
+    if (searchRes.transientError) transientError = true;
     if (searchRes.entries.length > 0) {
-      const best = findBestCatalogMatch(searchRes.entries, series);
+      const best = findBestCatalogMatch(searchRes.entries, series, { minScore: 25 });
       if (best?.path) {
         const foundUrl = best.path.startsWith('http')
           ? best.path
@@ -3654,8 +4257,17 @@ async function fetchSeriesEpisodesFromSource3(
     }
   }
 
-  const empty = { episodes: [], allEpisodes: [], pageUrl: '', pageHtml: '', antiBotBlocked: false };
-  source3EpisodeCache.set(cacheKey, { ...empty, expiresAt: Date.now() + 60 * 1000 });
+  const empty = {
+    episodes: [],
+    allEpisodes: [],
+    pageUrl: '',
+    pageHtml: '',
+    antiBotBlocked: false,
+    transientError,
+  };
+  if (!transientError) {
+    source3EpisodeCache.set(cacheKey, { ...empty, expiresAt: Date.now() + 60 * 1000 });
+  }
   return empty;
 }
 
@@ -5207,6 +5819,7 @@ async function discoverSeriesEpisodesAndPaths(
   vostfrEpisodes: EpisodeItem[];
   seasons: AnimeSeasonDetail[];
   antiBotEncountered: boolean;
+  transientErrorEncountered?: boolean;
 }> {
   const forceRefresh = Boolean(options.forceRefresh);
   const checkedBy = options.checkedBy || 'user';
@@ -5265,6 +5878,7 @@ async function discoverSeriesEpisodesAndPaths(
       vostfrEpisodes: first?.episodesByLang.VOSTFR || [],
       seasons: detailSeasons,
       antiBotEncountered: false,
+      transientErrorEncountered: false,
     };
   }
 
@@ -5272,7 +5886,29 @@ async function discoverSeriesEpisodesAndPaths(
     clearSeriesEpisodeCachesForAnime(series.id);
   }
 
+  // Hydrate missing source paths from cached source directory index before probing
+  if (sourceCatalogIndexCache && sourceCatalogIndexCache.items.length > 0) {
+    const indexEntries: RawMadaraEntry[] = sourceCatalogIndexCache.items.map((idx) => ({
+      slug: idx.baseSlug,
+      title: idx.title,
+      path: idx.vfPath || idx.vostfrPath || idx.source2VfPath || idx.source2VostfrPath || idx.source3VfPath || idx.source3VostfrPath || '',
+    }));
+    const idxBest = findBestCatalogMatch(indexEntries, series, { minScore: 45 });
+    const matchedIdx = idxBest
+      ? sourceCatalogIndexCache.items.find((i) => i.baseSlug === idxBest.slug)
+      : undefined;
+    if (matchedIdx) {
+      if (matchedIdx.vfPath && !series.vfPath) series.vfPath = matchedIdx.vfPath;
+      if (matchedIdx.vostfrPath && !series.vostfrPath) series.vostfrPath = matchedIdx.vostfrPath;
+      if (matchedIdx.source2VfPath && !series.source2VfPath) series.source2VfPath = matchedIdx.source2VfPath;
+      if (matchedIdx.source2VostfrPath && !series.source2VostfrPath) series.source2VostfrPath = matchedIdx.source2VostfrPath;
+      if (matchedIdx.source3VfPath && !series.source3VfPath) series.source3VfPath = matchedIdx.source3VfPath;
+      if (matchedIdx.source3VostfrPath && !series.source3VostfrPath) series.source3VostfrPath = matchedIdx.source3VostfrPath;
+    }
+  }
+
   let antiBotEncountered = false;
+  let transientErrorEncountered = false;
   let s1HadAnyHit = false;
   let s2HadAnyHit = false;
   let s3HadAnyHit = false;
@@ -5317,9 +5953,13 @@ async function discoverSeriesEpisodesAndPaths(
 
     const byEpNum = new Map<number, EpisodeItem>();
     for (const item of slotSettled) {
-      if (item.status !== 'fulfilled' || !item.value) continue;
+      if (item.status !== 'fulfilled' || !item.value) {
+        transientErrorEncountered = true;
+        continue;
+      }
       const { engine, r } = item.value;
       if (r.antiBotBlocked) antiBotEncountered = true;
+      if (r.transientError) transientErrorEncountered = true;
       if (engine === 'source1' && r.episodes.length > 0) {
         s1HadAnyHit = true;
         const basePath =
@@ -5438,8 +6078,10 @@ async function discoverSeriesEpisodesAndPaths(
     const rootDiscovery = await discoverSource2AllSeasonsFromRoot(series, 0, s2Slot.baseUrl).catch(() => ({
       seasonsByNumber: new Map(),
       antiBotBlocked: false,
+      transientError: true,
     }));
     if (rootDiscovery.antiBotBlocked) antiBotEncountered = true;
+    if (rootDiscovery.transientError) transientErrorEncountered = true;
     for (const [sNum, sInfo] of rootDiscovery.seasonsByNumber.entries()) {
       const existing = seasonEntryMap.get(sNum);
       const toRel = (u?: string) => {
@@ -5485,8 +6127,10 @@ async function discoverSeriesEpisodesAndPaths(
       pageUrl: '',
       pageHtml: '',
       antiBotBlocked: false,
+      transientError: true,
     }));
     if (s3Discovery.antiBotBlocked) antiBotEncountered = true;
+    if (s3Discovery.transientError) transientErrorEncountered = true;
     if (s3Discovery.allEpisodes.length > 0) {
       let relPath: string | undefined;
       try {
@@ -5596,18 +6240,16 @@ async function discoverSeriesEpisodesAndPaths(
     (s) => s.episodesByLang.VF.length > 0 || s.episodesByLang.VOSTFR.length > 0
   );
 
-  const searchQueries = Array.from(
-    new Set(
-      [series.originalTitle, series.title].filter((v): v is string => Boolean(v && v.trim()))
-    )
-  );
-
-  // Fallback live catalog search on configured Source 1 / Source 2 / Source 3 engines whenever any missed
+  // Fallback live catalog search across Source 1 / Source 2 / Source 3 with Latin/Romaji aliases
   const needS1Search = s1Slots.length > 0 && !s1HadAnyHit && !antiBotEncountered;
   const needS2Search = s2Slots.length > 0 && !s2HadAnyHit && !antiBotEncountered;
   const needS3Search = s3Slots.length > 0 && !s3HadAnyHit && !antiBotEncountered;
 
-  if ((needS1Search || needS2Search || needS3Search) && searchQueries.length > 0) {
+  if (needS1Search || needS2Search || needS3Search) {
+    const aniAliases = await lookupAnimeTitleAliases(series).catch(() => []);
+    const targetWithAliases = { ...series, aliases: aniAliases };
+    const searchQueries = buildSearchQueryVariants(targetWithAliases).slice(0, 6);
+
     let foundNewS1Path = false;
     let foundNewS2Path = false;
     let foundNewS3Path = false;
@@ -5618,7 +6260,11 @@ async function discoverSeriesEpisodesAndPaths(
           ? fetchLiveSource1Search(candidateQ, s1Slots[0]?.baseUrl)
           : Promise.resolve(null),
         needS2Search && !foundNewS2Path
-          ? fetchLiveSource2Search(candidateQ, s2Slots[0]?.baseUrl)
+          ? fetchLiveSource2Search(
+              candidateQ,
+              s2Slots[0]?.baseUrl || '',
+              s2Slots[0]?.baseUrl ? getSource2ExtraHeaders(s2Slots[0].baseUrl) : {}
+            )
           : Promise.resolve(null),
         needS3Search && !foundNewS3Path
           ? fetchLiveSource3Search(candidateQ, s3Slots[0]?.baseUrl)
@@ -5632,9 +6278,12 @@ async function discoverSeriesEpisodesAndPaths(
       if (s1Search?.antiBotBlocked || s2Search?.antiBotBlocked || s3Search?.antiBotBlocked) {
         antiBotEncountered = true;
       }
+      if (s1Search?.transientError || s2Search?.transientError || s3Search?.transientError) {
+        transientErrorEncountered = true;
+      }
 
       if (s1Search && s1Search.entries.length > 0 && !foundNewS1Path) {
-        const bestRaw = findBestCatalogMatch(s1Search.entries, series);
+        const bestRaw = findBestCatalogMatch(s1Search.entries, targetWithAliases, { minScore: 25 });
         if (bestRaw) {
           const merged = mergeVfVostfrSeries(s1Search.entries);
           const matched =
@@ -5660,7 +6309,7 @@ async function discoverSeriesEpisodesAndPaths(
       }
 
       if (s2Search && s2Search.entries.length > 0 && !foundNewS2Path) {
-        const bestRaw = findBestCatalogMatch(s2Search.entries, series);
+        const bestRaw = findBestCatalogMatch(s2Search.entries, targetWithAliases, { minScore: 25 });
         if (bestRaw) {
           const merged = mergeVfVostfrSeries(s2Search.entries);
           const matched =
@@ -5686,7 +6335,7 @@ async function discoverSeriesEpisodesAndPaths(
       }
 
       if (s3Search && s3Search.entries.length > 0 && !foundNewS3Path) {
-        const bestRaw = findBestCatalogMatch(s3Search.entries, series);
+        const bestRaw = findBestCatalogMatch(s3Search.entries, targetWithAliases, { minScore: 25 });
         if (bestRaw) {
           const merged = mergeVfVostfrSeries(s3Search.entries);
           const matched =
@@ -5720,8 +6369,57 @@ async function discoverSeriesEpisodesAndPaths(
       }
     }
 
+    // Final index check with enriched aliases before probing again
+    if (!foundNewS1Path && !foundNewS2Path && !foundNewS3Path && aniAliases.length > 0) {
+      const idxItems = await fetchSourceCatalogIndex().catch(() => []);
+      if (idxItems.length > 0) {
+        const idxRaw: RawMadaraEntry[] = idxItems.map((i) => ({
+          slug: i.baseSlug,
+          title: i.title,
+          path: i.vfPath || i.vostfrPath || i.source2VfPath || i.source2VostfrPath || i.source3VfPath || i.source3VostfrPath || '',
+        }));
+        const bestIdx = findBestCatalogMatch(idxRaw, targetWithAliases, { minScore: 35 });
+        const matchedIdx = bestIdx ? idxItems.find((i) => i.baseSlug === bestIdx.slug) : undefined;
+        if (matchedIdx) {
+          if (matchedIdx.vfPath && !series.vfPath) {
+            series.vfPath = matchedIdx.vfPath;
+            foundNewS1Path = true;
+          }
+          if (matchedIdx.vostfrPath && !series.vostfrPath) {
+            series.vostfrPath = matchedIdx.vostfrPath;
+            foundNewS1Path = true;
+          }
+          if (matchedIdx.source2VfPath && !series.source2VfPath) {
+            series.source2VfPath = matchedIdx.source2VfPath;
+            foundNewS2Path = true;
+          }
+          if (matchedIdx.source2VostfrPath && !series.source2VostfrPath) {
+            series.source2VostfrPath = matchedIdx.source2VostfrPath;
+            foundNewS2Path = true;
+          }
+          if (matchedIdx.source3VfPath && !series.source3VfPath) {
+            series.source3VfPath = matchedIdx.source3VfPath;
+            foundNewS3Path = true;
+          }
+          if (matchedIdx.source3VostfrPath && !series.source3VostfrPath) {
+            series.source3VostfrPath = matchedIdx.source3VostfrPath;
+            foundNewS3Path = true;
+          }
+          if (orderedSeasonEntries[0]) {
+            orderedSeasonEntries[0].vfPath = series.vfPath;
+            orderedSeasonEntries[0].vostfrPath = series.vostfrPath;
+            orderedSeasonEntries[0].source2VfPath = series.source2VfPath;
+            orderedSeasonEntries[0].source2VostfrPath = series.source2VostfrPath;
+            orderedSeasonEntries[0].source3VfPath = series.source3VfPath;
+            orderedSeasonEntries[0].source3VostfrPath = series.source3VostfrPath;
+          }
+        }
+      }
+    }
+
     if (foundNewS1Path || foundNewS2Path || foundNewS3Path) {
       dynamicSeriesCache.set(series.id, series);
+      clearSeriesEpisodeCachesForAnime(series.id);
       detailedSeasons = await probeAllSeasons();
       vfEpisodes = detailedSeasons[0]?.episodesByLang.VF || [];
       vostfrEpisodes = detailedSeasons[0]?.episodesByLang.VOSTFR || [];
@@ -5742,9 +6440,12 @@ async function discoverSeriesEpisodesAndPaths(
   if (!hasAnyEpInitial && totalVfCount === 0 && totalVostfrCount === 0) {
     const reason = antiBotEncountered
       ? 'Vérification bloquée temporairement par la protection anti-bot de la source.'
+      : transientErrorEncountered
+      ? 'Erreur réseau temporaire lors de la recherche sur les sources.'
       : "Cet animé n'est pas disponible dans StreamApp (aucun épisode trouvé sur les sources).";
 
-    if (!antiBotEncountered) {
+    // Only persist unavailable when all sources responded cleanly without anti-bot or transient errors
+    if (!antiBotEncountered && !transientErrorEncountered && activeSlots.length > 0) {
       memoryStore.saveAvailability({
         animeId: series.id,
         title: series.title,
@@ -5762,7 +6463,13 @@ async function discoverSeriesEpisodesAndPaths(
         reason,
       });
     }
-    return { vfEpisodes: [], vostfrEpisodes: [], seasons: [], antiBotEncountered };
+    return {
+      vfEpisodes: [],
+      vostfrEpisodes: [],
+      seasons: [],
+      antiBotEncountered,
+      transientErrorEncountered,
+    };
   }
 
   const finalSeasons = nonEmptySeasons.length > 0 ? nonEmptySeasons : detailedSeasons;
@@ -5796,6 +6503,7 @@ async function discoverSeriesEpisodesAndPaths(
     vostfrEpisodes: finalSeasons[0]?.episodesByLang.VOSTFR || vostfrEpisodes,
     seasons: finalSeasons,
     antiBotEncountered,
+    transientErrorEncountered,
   };
 }
 
@@ -5971,10 +6679,10 @@ async function startServer(): Promise<void> {
       res.json({
         items: annotatedItems,
         sourceSynced: true,
-        tmdbEnriched: Boolean(TMDB_API_KEY),
+        tmdbEnriched: Boolean(TMDB_API_KEY) || annotatedItems.some((i) => Boolean(i.posterUrl)),
         loadedTmdbPages,
         tmdbTotalPages,
-        hasMoreTmdb: Boolean(TMDB_API_KEY) && loadedTmdbPages < tmdbTotalPages,
+        hasMoreTmdb: tmdbTotalPages > 0 && loadedTmdbPages < tmdbTotalPages,
       });
     } catch {
       res.status(500).json({ error: 'Impossible de charger le catalogue synchronisé.' });
@@ -6103,9 +6811,10 @@ async function startServer(): Promise<void> {
         );
 
         if (totalVfCount === 0 && totalVostfrCount === 0) {
-          const reason = discovered.antiBotEncountered
-            ? 'Cet animé est temporairement indisponible. Réessayez dans quelques instants.'
-            : "Cet animé n'est pas disponible dans StreamApp pour le moment.";
+          const reason =
+            discovered.antiBotEncountered || discovered.transientErrorEncountered
+              ? 'Cet animé est temporairement indisponible. Réessayez dans quelques instants.'
+              : "Cet animé n'est pas disponible dans StreamApp pour le moment.";
 
           detail = {
             ...detail,
@@ -9143,7 +9852,11 @@ async function startServer(): Promise<void> {
 
         if (totalVfCount === 0 && totalVostfrCount === 0) {
           return {
-            status: discovered.antiBotEncountered ? 'bot_blocked' : 'unavailable',
+            status: discovered.antiBotEncountered
+              ? 'bot_blocked'
+              : discovered.transientErrorEncountered
+              ? 'error'
+              : 'unavailable',
             vfEpisodesCount: 0,
             vostfrEpisodesCount: 0,
           };

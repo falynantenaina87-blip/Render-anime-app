@@ -1638,32 +1638,154 @@ export function formatEpisodeLabel(num: number): string {
   return `Épisode ${String(num).padStart(2, '0')}`;
 }
 
+const ANILIST_GENRE_FR: Record<string, string> = {
+  Action: 'Action',
+  Adventure: 'Aventure',
+  Comedy: 'Comédie',
+  Drama: 'Drame',
+  Ecchi: 'Ecchi',
+  Fantasy: 'Fantastique',
+  Horror: 'Horreur',
+  MahouShoujo: 'Magie',
+  Mecha: 'Science-Fiction',
+  Music: 'Musique',
+  Mystery: 'Mystère',
+  Psychological: 'Thriller',
+  Romance: 'Romance',
+  'Sci-Fi': 'Science-Fiction',
+  'Slice of Life': 'Slice of Life',
+  Sports: 'Sport',
+  Supernatural: 'Surnaturel',
+  Thriller: 'Thriller',
+};
+
+export function hasLatinLetters(value?: string): boolean {
+  return Boolean(value && /[A-Za-zÀ-ÖØ-öø-ÿ0-9]{2,}/.test(value));
+}
+
+export function mapAniListMediaToSeries(
+  media: Record<string, unknown>
+): MappedTmdbAnimeSeed | null {
+  const idNum = typeof media.id === 'number' ? media.id : 0;
+  const titleObj =
+    media.title && typeof media.title === 'object'
+      ? (media.title as Record<string, unknown>)
+      : {};
+  const romaji = typeof titleObj.romaji === 'string' ? titleObj.romaji.trim() : '';
+  const english = typeof titleObj.english === 'string' ? titleObj.english.trim() : '';
+  const nativeTitle = typeof titleObj.native === 'string' ? titleObj.native.trim() : '';
+
+  const displayTitle = english || romaji || nativeTitle;
+  const coverObj =
+    media.coverImage && typeof media.coverImage === 'object'
+      ? (media.coverImage as Record<string, unknown>)
+      : {};
+  const posterUrl =
+    (typeof coverObj.extraLarge === 'string' && coverObj.extraLarge.trim()) ||
+    (typeof coverObj.large === 'string' && coverObj.large.trim()) ||
+    '';
+  if (!idNum || !displayTitle || !posterUrl || !isSafePublicHttpUrl(posterUrl)) return null;
+
+  const bannerRaw = typeof media.bannerImage === 'string' ? media.bannerImage.trim() : '';
+  const backdropUrl =
+    bannerRaw && isSafePublicHttpUrl(bannerRaw) ? bannerRaw : posterUrl;
+
+  const slug =
+    slugifyAnimeTitle(romaji) || slugifyAnimeTitle(displayTitle) || `anime-${idNum}`;
+  const startDate =
+    media.startDate && typeof media.startDate === 'object'
+      ? (media.startDate as Record<string, unknown>)
+      : {};
+  const yearRaw = typeof startDate.year === 'number' ? startDate.year : 0;
+  const year = yearRaw > 1950 ? yearRaw : new Date().getFullYear();
+
+  const avgScore = typeof media.averageScore === 'number' ? media.averageScore : 0;
+  const rating = avgScore > 0 ? Number((avgScore / 10).toFixed(1)) : 8.0;
+
+  const rawDesc = typeof media.description === 'string' ? media.description : '';
+  const cleanDesc = rawDesc
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const synopsis =
+    cleanDesc.length > 15 ? cleanDesc : 'Série animée japonaise synchronisée.';
+
+  const rawGenres = Array.isArray(media.genres)
+    ? (media.genres as unknown[]).filter((g): g is string => typeof g === 'string')
+    : [];
+  const genres = rawGenres
+    .map((g) => ANILIST_GENRE_FR[g] || g)
+    .filter(Boolean);
+  if (genres.length === 0) genres.push('Animation');
+
+  const originalTitle =
+    romaji && romaji.toLowerCase() !== displayTitle.toLowerCase()
+      ? romaji
+      : nativeTitle || undefined;
+
+  return {
+    id: slug,
+    slug,
+    title: displayTitle,
+    originalTitle,
+    synopsis,
+    year,
+    rating,
+    genres: Array.from(new Set(genres)).slice(0, 4),
+    posterUrl,
+    backdropUrl,
+    tmdbId: idNum,
+  };
+}
+
 /**
- * Generates deduplicated slug candidates from slug, French display title, and original/romaji title.
+ * Generates deduplicated slug candidates from slug, display title, original/romaji title, and aliases.
  */
 export function buildSlugCandidates(series: {
   slug: string;
   title: string;
   originalTitle?: string;
+  aliases?: string[];
 }): string[] {
   const seen = new Set<string>();
   const add = (raw?: string) => {
-    if (!raw) return;
-    const clean = slugifyAnimeTitle(raw).replace(/-(?:vf|vostfr)$/, '');
-    if (clean && !seen.has(clean)) {
-      seen.add(clean);
+    if (!raw || !hasLatinLetters(raw)) return;
+    const normalized = raw.replace(/[’`]/g, "'");
+    const stripQual = normalized
+      .replace(/\[(?:vf|vostfr|hd|4k)\]/gi, '')
+      .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2})\)/gi, '')
+      .trim();
+
+    for (const candidateRaw of [stripQual, stripQual.replace(/'/g, '-'), stripQual.replace(/'/g, '')]) {
+      const clean = slugifyAnimeTitle(candidateRaw).replace(/-(?:vf|vostfr)$/, '');
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+      }
+      const noArticle = clean.replace(/^(?:l|le|la|les|the)-/, '');
+      if (noArticle && noArticle.length >= 3 && !seen.has(noArticle)) {
+        seen.add(noArticle);
+      }
     }
   };
 
   add(series.slug);
   add(series.title);
   add(series.originalTitle);
-  // Strip trailing season / part qualifiers (e.g. ": Sousou no Frieren" or "Saison 1")
-  for (const text of [series.title, series.originalTitle]) {
-    if (!text) continue;
-    const beforeColon = text.split(':')[0]?.trim();
-    if (beforeColon && beforeColon.length >= 3) add(beforeColon);
-    const noSeason = text.replace(/\b(?:saison|season|part)\s*\d+\b/gi, '').trim();
+  for (const alias of series.aliases || []) {
+    add(alias);
+  }
+
+  for (const text of [series.title, series.originalTitle, ...(series.aliases || [])]) {
+    if (!text || !hasLatinLetters(text)) continue;
+    const colonParts = text.split(/\s*[:–—]\s*|\s+-\s+/);
+    if (colonParts.length > 1) {
+      for (const part of colonParts) {
+        if (part.trim().length >= 3) add(part.trim());
+      }
+    }
+    const noSeason = text
+      .replace(/\b(?:saison|season|part|partie|cour)\s*\d+\b/gi, '')
+      .trim();
     if (noSeason && noSeason.length >= 3) add(noSeason);
   }
 
@@ -1671,17 +1793,103 @@ export function buildSlugCandidates(series: {
 }
 
 /**
+ * Builds ordered, Latin-safe search queries for streaming sources (skipping pure Kanji/Kana
+ * strings that return 0 results on French/international streaming catalogs).
+ */
+export function buildSearchQueryVariants(series: {
+  slug?: string;
+  title: string;
+  originalTitle?: string;
+  aliases?: string[];
+}): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  const push = (raw?: string) => {
+    if (!raw) return;
+    const cleaned = raw
+      .replace(/[’`]/g, "'")
+      .replace(/\[(?:vf|vostfr|hd|4k)\]/gi, ' ')
+      .replace(/\((?:tv|ona|oav|special|saison\s*\d+|season\s*\d+|20\d{2}|19\d{2})\)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length < 2 || !hasLatinLetters(cleaned)) return;
+    const key = normalizeSearchText(cleaned);
+    if (!key || key.length < 2 || seen.has(key)) return;
+    seen.add(key);
+    out.push(cleaned);
+  };
+
+  // 1. Primary Latin title & Romaji/English aliases
+  push(series.title);
+  if (series.originalTitle && hasLatinLetters(series.originalTitle)) {
+    push(series.originalTitle);
+  }
+  for (const alias of series.aliases || []) {
+    push(alias);
+  }
+
+  // 2. Subtitle splits (both before ":" and meaningful after ":")
+  for (const text of [series.title, series.originalTitle, ...(series.aliases || [])]) {
+    if (!text || !hasLatinLetters(text)) continue;
+    const parts = text.split(/\s*[:–—]\s*|\s+-\s+/);
+    if (parts.length > 1) {
+      for (const part of parts) {
+        if (part.trim().length >= 3) push(part.trim());
+      }
+    }
+    const noSeason = text
+      .replace(/\b(?:saison|season|part|partie|cour)\s*\d+\b/gi, ' ')
+      .trim();
+    if (noSeason.length >= 3) push(noSeason);
+
+    const noArticle = noSeason.replace(/^(?:l'|le\s+|la\s+|les\s+|the\s+)/i, '').trim();
+    if (noArticle.length >= 3) push(noArticle);
+
+    const asciiClean = normalizeSearchText(noArticle)
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (asciiClean.length >= 3) push(asciiClean);
+  }
+
+  // 3. Compact core prefix (first 3 significant words) & slug fallback
+  const baseWords = normalizeSearchText(series.title)
+    .replace(/^(?:l'|le\s+|la\s+|les\s+|the\s+)/i, '')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
+  if (baseWords.length >= 4) {
+    push(baseWords.slice(0, 3).join(' '));
+  }
+  if (series.slug) {
+    push(series.slug.replace(/-/g, ' '));
+  }
+
+  return out;
+}
+
+/**
  * Picks the best matching search result entry for a series by comparing slug & title similarity.
  */
 export function findBestCatalogMatch(
   entries: RawMadaraEntry[],
-  series: { slug: string; title: string; originalTitle?: string }
+  series: { slug: string; title: string; originalTitle?: string; aliases?: string[] },
+  options?: { minScore?: number }
 ): RawMadaraEntry | null {
   if (entries.length === 0) return null;
   const candidateSlugs = new Set(buildSlugCandidates(series));
-  const targetTitles = [series.title, series.originalTitle]
-    .filter((v): v is string => Boolean(v && v.trim()))
-    .map((v) => normalizeSearchText(cleanAnimeTitle(v)));
+  const rawTargets = [series.title, series.originalTitle, ...(series.aliases || [])]
+    .filter((v): v is string => Boolean(v && hasLatinLetters(v)));
+  const targetTitles = Array.from(
+    new Set(
+      rawTargets.flatMap((v) => {
+        const cleaned = normalizeSearchText(cleanAnimeTitle(v.replace(/[’`]/g, "'")));
+        const noArticle = cleaned.replace(/^(?:l'|l\s+|le\s+|la\s+|les\s+|the\s+)/, '').trim();
+        const parts = v.split(/\s*[:–—]\s*|\s+-\s+/).map((p) => normalizeSearchText(cleanAnimeTitle(p)));
+        return [cleaned, noArticle, ...parts].filter((t) => t.length >= 2);
+      })
+    )
+  );
 
   const tokenize = (s: string) =>
     normalizeSearchText(s)
@@ -1693,12 +1901,24 @@ export function findBestCatalogMatch(
 
   for (const entry of entries) {
     const { baseSlug } = normalizeSourceSlug(entry.slug);
-    const entryTitle = normalizeSearchText(cleanAnimeTitle(entry.title));
+    const entryTitle = normalizeSearchText(cleanAnimeTitle(entry.title.replace(/[’`]/g, "'")));
+    const entryNoArticle = entryTitle.replace(/^(?:l'|l\s+|le\s+|la\s+|les\s+|the\s+)/, '').trim();
     let score = 0;
 
     if (candidateSlugs.has(baseSlug)) score += 100;
-    if (targetTitles.some((t) => t === entryTitle)) score += 90;
-    if (targetTitles.some((t) => entryTitle.includes(t) || t.includes(entryTitle))) score += 45;
+    if (targetTitles.some((t) => t === entryTitle || t === entryNoArticle)) score += 90;
+    if (
+      targetTitles.some(
+        (t) =>
+          t.length >= 4 &&
+          (entryTitle.includes(t) ||
+            t.includes(entryTitle) ||
+            entryNoArticle.includes(t) ||
+            t.includes(entryNoArticle))
+      )
+    ) {
+      score += 45;
+    }
 
     const entryWords = new Set(tokenize(entryTitle));
     for (const target of targetTitles) {
@@ -1709,7 +1929,9 @@ export function findBestCatalogMatch(
         if (entryWords.has(w)) overlap++;
       }
       const ratio = overlap / Math.max(targetWords.length, entryWords.size);
-      score = Math.max(score, Math.round(ratio * 70));
+      const recallRatio = overlap / targetWords.length;
+      const wordScore = Math.max(Math.round(ratio * 70), Math.round(recallRatio * 55));
+      if (wordScore > score) score = wordScore;
     }
 
     if (score > bestScore) {
@@ -1718,7 +1940,9 @@ export function findBestCatalogMatch(
     }
   }
 
-  return bestScore >= 25 ? best : entries[0];
+  const threshold = options?.minScore ?? 25;
+  if (bestScore >= threshold) return best;
+  return options?.minScore !== undefined ? null : entries[0];
 }
 
 export interface EqualSourceCandidate {

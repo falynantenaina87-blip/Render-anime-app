@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
   buildDownloadQualityChoices,
+  buildSearchQueryVariants,
   buildSlugCandidates,
   clampAdSeconds,
   detectAntiBotChallenge,
@@ -26,6 +27,7 @@ import {
   isHtmlPayloadSample,
   isIgnoredVideoHost,
   isSafePublicHttpUrl,
+  mapAniListMediaToSeries,
   mapTmdbTvResultToSeries,
   mergeVfVostfrSeries,
   normalizeSearchText,
@@ -953,5 +955,93 @@ test('probeRemoteVideoStream rejects JSON, HTML, HLS, and unsafe URLs and accept
     globalThis.fetch = originalFetch;
   }
 });
+
+test('buildSearchQueryVariants, alias slug candidates, strict findBestCatalogMatch, and mapAniListMediaToSeries improve source detection', () => {
+  // Skips pure Kanji originalTitle while preserving Latin/Romaji aliases, apostrophe & article-stripped variants
+  const variants = buildSearchQueryVariants({
+    slug: 'l-attaque-des-titans',
+    title: "L'Attaque des Titans : Saison 4",
+    originalTitle: '進撃の巨人',
+    aliases: ['Shingeki no Kyojin', 'Attack on Titan'],
+  });
+  assert.equal(variants.some((v) => v.includes('進撃の巨人')), false);
+  assert.ok(variants.includes('Shingeki no Kyojin'));
+  assert.ok(variants.includes('Attack on Titan'));
+  assert.ok(variants.some((v) => v.toLowerCase().includes('attaque des titans')));
+
+  const slugs = buildSlugCandidates({
+    slug: 'l-attaque-des-titans',
+    title: "L'Attaque des Titans",
+    originalTitle: '進撃の巨人',
+    aliases: ['Shingeki no Kyojin'],
+  });
+  assert.ok(slugs.includes('l-attaque-des-titans'));
+  assert.ok(slugs.includes('lattaque-des-titans'));
+  assert.ok(slugs.includes('attaque-des-titans'));
+  assert.ok(slugs.includes('shingeki-no-kyojin'));
+
+  // Strict minScore gating avoids false matches on unrelated search results
+  const noMatch = findBestCatalogMatch(
+    [{ slug: 'naruto-shippuden', title: 'Naruto Shippuden', path: '/anime/naruto-shippuden/' }],
+    { slug: 'frieren', title: 'Frieren', originalTitle: 'Sousou no Frieren' },
+    { minScore: 25 }
+  );
+  assert.equal(noMatch, null);
+
+  const aliasMatch = findBestCatalogMatch(
+    [
+      { slug: 'shingeki-no-kyojin-vf', title: 'Shingeki no Kyojin (VF)', path: '/anime/shingeki-no-kyojin-vf/' },
+      { slug: 'one-piece', title: 'One Piece', path: '/anime/one-piece/' },
+    ],
+    {
+      slug: 'l-attaque-des-titans',
+      title: "L'Attaque des Titans",
+      originalTitle: '進撃の巨人',
+      aliases: ['Shingeki no Kyojin'],
+    },
+    { minScore: 25 }
+  );
+  assert.equal(aliasMatch?.slug, 'shingeki-no-kyojin-vf');
+
+  // AniList metadata mapping produces clean series with real cover poster and French genres
+  const aniSeries = mapAniListMediaToSeries({
+    id: 16498,
+    title: {
+      romaji: 'Shingeki no Kyojin',
+      english: 'Attack on Titan',
+      native: '進撃の巨人',
+    },
+    genres: ['Action', 'Drama', 'Fantasy'],
+    averageScore: 85,
+    startDate: { year: 2013 },
+    description: '<p>Humanity fights Titans behind giant walls.</p>',
+    coverImage: {
+      extraLarge: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498.jpg',
+    },
+    bannerImage: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/16498.jpg',
+  });
+  assert.ok(aniSeries);
+  assert.equal(aniSeries.title, 'Attack on Titan');
+  assert.equal(aniSeries.originalTitle, 'Shingeki no Kyojin');
+  assert.equal(aniSeries.rating, 8.5);
+  assert.equal(aniSeries.year, 2013);
+  assert.ok(aniSeries.genres.includes('Drame'));
+  assert.ok(aniSeries.genres.includes('Fantastique'));
+  assert.equal(
+    aniSeries.posterUrl,
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498.jpg'
+  );
+
+  // Rejects unsafe/missing poster URLs
+  assert.equal(
+    mapAniListMediaToSeries({
+      id: 1,
+      title: { romaji: 'Bad' },
+      coverImage: { large: 'http://127.0.0.1/bad.jpg' },
+    }),
+    null
+  );
+});
+
 
 
